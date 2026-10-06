@@ -24,8 +24,8 @@ export function ProfileTabs({
                 aria-current={current ? "page" : undefined}
                 className={
                   current
-                    ? "inline-block border-b-2 border-[#0c2340] px-3 py-3 text-sm font-semibold text-[#0c2340]"
-                    : "inline-block border-b-2 border-transparent px-3 py-3 text-sm font-medium text-slate-600 hover:text-slate-900"
+                    ? "inline-block rounded-md bg-[#0c2340] px-3.5 py-2 text-sm font-semibold text-white"
+                    : "inline-block rounded-md px-3.5 py-2 text-sm font-medium text-slate-600 hover:bg-white hover:text-slate-900"
                 }
               >
                 {tab.label}

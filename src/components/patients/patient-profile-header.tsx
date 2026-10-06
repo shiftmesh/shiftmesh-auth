@@ -8,7 +8,7 @@ import type { OperationalPatient } from "@/types/patient";
 
 export function PatientProfileHeader({ patient }: { patient: OperationalPatient }) {
   return (
-    <header className="border-b border-slate-200 pb-6">
+    <header className="border-b border-slate-200 pb-5">
       <p className="mb-3">
         <Link
           href="/patients"
@@ -22,15 +22,26 @@ export function PatientProfileHeader({ patient }: { patient: OperationalPatient 
           <h1 className="text-3xl leading-tight font-semibold tracking-tight text-slate-900">
             {patient.displayName}
           </h1>
-          <p className="mt-2 text-[15px] text-slate-600">
-            {patient.id} · {patient.program} · {patient.insurance.primaryPayer}
-          </p>
+          <dl className="mt-3 flex flex-wrap gap-x-6 gap-y-2 text-[15px]">
+            <div>
+              <dt className="text-xs tracking-wide text-slate-500 uppercase">ID</dt>
+              <dd className="font-medium text-slate-900">{patient.id}</dd>
+            </div>
+            <div>
+              <dt className="text-xs tracking-wide text-slate-500 uppercase">Program</dt>
+              <dd className="font-medium text-slate-900">{patient.program}</dd>
+            </div>
+            <div>
+              <dt className="text-xs tracking-wide text-slate-500 uppercase">Payer</dt>
+              <dd className="font-medium text-slate-900">
+                {patient.insurance.primaryPayer}
+              </dd>
+            </div>
+          </dl>
         </div>
         <dl className="flex flex-wrap gap-3">
           <div className="rounded-lg border border-slate-200 bg-white px-3 py-2">
-            <dt className="text-xs tracking-wide text-slate-500 uppercase">
-              VOB status
-            </dt>
+            <dt className="text-xs tracking-wide text-slate-500 uppercase">VOB Status</dt>
             <dd className="mt-1">
               <OperationalBadge
                 label={patient.vobStatus}
@@ -40,7 +51,7 @@ export function PatientProfileHeader({ patient }: { patient: OperationalPatient 
           </div>
           <div className="rounded-lg border border-slate-200 bg-white px-3 py-2">
             <dt className="text-xs tracking-wide text-slate-500 uppercase">
-              Authorization status
+              Authorization Status
             </dt>
             <dd className="mt-1">
               <OperationalBadge
@@ -51,7 +62,7 @@ export function PatientProfileHeader({ patient }: { patient: OperationalPatient 
           </div>
         </dl>
       </div>
-      <p className="mt-4 text-xs text-slate-500">
+      <p className="mt-3 text-xs text-slate-500">
         Fictional development data — not real patient information.
       </p>
     </header>

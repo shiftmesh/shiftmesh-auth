@@ -1,9 +1,36 @@
-import { DefinitionList } from "@/components/patients/definition-list";
 import {
   OperationalBadge,
   authorizationBadgeTone,
 } from "@/components/patients/operational-badge";
+import {
+  RISK_CARD_CLASS,
+  authorizationRisk,
+  authorizationRiskNotes,
+} from "@/lib/authorization-display";
 import type { PatientAuthorizationSummary } from "@/types/patient";
+
+function Metric({
+  label,
+  value,
+  emphasize = false,
+  riskClass,
+}: {
+  label: string;
+  value: string;
+  emphasize?: boolean;
+  riskClass?: string;
+}) {
+  return (
+    <div className={`rounded-lg border bg-slate-50 px-3 py-3 ${riskClass ?? "border-slate-200"}`}>
+      <dt className="text-xs tracking-wide text-slate-500 uppercase">{label}</dt>
+      <dd
+        className={`mt-1 ${emphasize ? "text-xl font-semibold text-slate-900" : "text-[15px] font-medium text-slate-900"}`}
+      >
+        {value}
+      </dd>
+    </div>
+  );
+}
 
 export function AuthorizationSummary({
   authorization,
@@ -16,6 +43,10 @@ export function AuthorizationSummary({
   const usedPercent = showUtilization
     ? Math.min(100, Math.round((authorization.usedUnits / authorization.approvedUnits) * 100))
     : 0;
+  const risk = authorizationRisk(authorization);
+  const notes = authorizationRiskNotes(authorization);
+  const expirationNote = notes.find((note) => note.toLowerCase().includes("expir"));
+  const unitsNote = notes.find((note) => note.toLowerCase().includes("unit"));
 
   return (
     <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
@@ -34,25 +65,38 @@ export function AuthorizationSummary({
           Open Authorization Workspace
         </button>
       </div>
+
       <p className="mb-4">
         <OperationalBadge
           label={authorization.status}
           tone={authorizationBadgeTone(authorization.status)}
         />
       </p>
+
+      {notes.length > 0 ? (
+        <div
+          className={`mb-5 rounded-lg border px-4 py-3 text-sm text-slate-800 ${RISK_CARD_CLASS[risk]}`}
+          role="status"
+        >
+          {notes.map((note) => (
+            <p key={note}>{note}</p>
+          ))}
+        </div>
+      ) : null}
+
       {showUtilization ? (
         <div className="mb-6">
-          <p className="text-[15px] font-medium text-slate-900">
+          <p className="text-xl font-semibold text-slate-900">
             {usedLabel}
-            <span className="font-normal text-slate-600"> · {remainingLabel}</span>
+            <span className="font-medium text-slate-700"> — {remainingLabel}</span>
           </p>
           <div
-            className="mt-2 h-2.5 overflow-hidden rounded-full bg-slate-200"
+            className="mt-3 h-3 overflow-hidden rounded-full bg-slate-200"
             role="progressbar"
             aria-valuemin={0}
             aria-valuemax={authorization.approvedUnits}
             aria-valuenow={authorization.usedUnits}
-            aria-label={usedLabel}
+            aria-label={`${usedLabel} — ${remainingLabel}`}
           >
             <div
               className="h-full rounded-full bg-[#0c2340]"
@@ -61,21 +105,29 @@ export function AuthorizationSummary({
           </div>
         </div>
       ) : null}
-      <DefinitionList
-        fields={[
-          { label: "Authorization Status", value: authorization.status },
-          { label: "Authorization Number", value: authorization.authorizationNumber },
-          { label: "Service", value: authorization.service },
-          { label: "Requested Units", value: String(authorization.requestedUnits) },
-          { label: "Approved Units", value: String(authorization.approvedUnits) },
-          { label: "Used Units", value: String(authorization.usedUnits) },
-          { label: "Remaining Units", value: String(authorization.remainingUnits) },
-          { label: "Effective Date", value: authorization.effectiveDate },
-          { label: "Expiration Date", value: authorization.expirationDate },
-          { label: "Payer Reference", value: authorization.payerReference },
-          { label: "Last Payer Follow-Up", value: authorization.lastPayerFollowUp },
-        ]}
-      />
+
+      <dl className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+        <Metric label="Authorization Status" value={authorization.status} emphasize />
+        <Metric label="Authorization Number" value={authorization.authorizationNumber} emphasize />
+        <Metric label="Service" value={authorization.service} emphasize />
+        <Metric label="Effective Date" value={authorization.effectiveDate} />
+        <Metric
+          label="Expiration Date"
+          value={authorization.expirationDate}
+          emphasize
+          riskClass={expirationNote ? RISK_CARD_CLASS[risk] : undefined}
+        />
+        <Metric label="Approved Units" value={String(authorization.approvedUnits)} emphasize />
+        <Metric label="Used Units" value={String(authorization.usedUnits)} emphasize />
+        <Metric
+          label="Remaining Units"
+          value={String(authorization.remainingUnits)}
+          emphasize
+          riskClass={unitsNote ? RISK_CARD_CLASS[risk] : undefined}
+        />
+        <Metric label="Payer Reference" value={authorization.payerReference} />
+        <Metric label="Last Payer Follow-Up" value={authorization.lastPayerFollowUp} />
+      </dl>
     </section>
   );
 }
