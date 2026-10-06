@@ -20,6 +20,7 @@ export type DashboardActionItem = {
   owner: string;
   dueLabel: string;
   dueKind: "overdue" | "today" | "upcoming";
+  actionHref?: string;
 };
 
 export type PipelineStage = {

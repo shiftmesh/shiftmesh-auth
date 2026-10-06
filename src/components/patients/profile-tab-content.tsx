@@ -19,7 +19,7 @@ export function ProfileTabContent({
     case "insurance":
       return <InsuranceSummary insurance={patient.insurance} />;
     case "vob":
-      return <VobSummary vob={patient.vob} />;
+      return <VobSummary patientId={patient.id} vob={patient.vob} />;
     case "authorization":
       return <AuthorizationSummary authorization={patient.authorization} />;
     case "documents":

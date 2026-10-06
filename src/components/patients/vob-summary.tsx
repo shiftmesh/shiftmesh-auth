@@ -1,23 +1,29 @@
+import Link from "next/link";
 import { DefinitionList } from "@/components/patients/definition-list";
 import type { PatientVobSummary } from "@/types/patient";
 
-export function VobSummary({ vob }: { vob: PatientVobSummary }) {
+export function VobSummary({
+  patientId,
+  vob,
+}: {
+  patientId: string;
+  vob: PatientVobSummary;
+}) {
   return (
     <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
       <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 className="text-base font-semibold text-slate-900">VOB summary</h2>
           <p className="mt-1 text-sm text-slate-600">
-            Read-only operational view. The VOB workspace is not included in this
-            feature.
+            Read-only operational view. Open the workspace to complete verification.
           </p>
         </div>
-        <button
-          type="button"
+        <Link
+          href={`/vob/${patientId}`}
           className="rounded-lg bg-[#0c2340] px-3 py-2 text-sm font-medium text-white"
         >
           Open VOB Workspace
-        </button>
+        </Link>
       </div>
       <DefinitionList
         fields={[

@@ -88,12 +88,12 @@ export function ActionQueue({ items }: { items: DashboardActionItem[] }) {
                   {item.dueLabel}
                 </td>
                 <td className="py-3.5 align-middle">
-                  <button
-                    type="button"
-                    className="rounded-md bg-[#0c2340] px-3 py-1.5 text-sm font-medium whitespace-nowrap text-white hover:bg-[#16365c]"
+                  <Link
+                    href={item.actionHref ?? `/patients/${item.patientId}`}
+                    className="inline-flex rounded-md bg-[#0c2340] px-3 py-1.5 text-sm font-medium whitespace-nowrap text-white hover:bg-[#16365c]"
                   >
                     Review Case
-                  </button>
+                  </Link>
                 </td>
               </tr>
             ))}
