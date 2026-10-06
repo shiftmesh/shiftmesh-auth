@@ -99,6 +99,7 @@ export const dashboardActionQueue: DashboardActionItem[] = [
     owner: "Jordan Lee",
     dueLabel: "Today",
     dueKind: "today",
+    actionHref: "/vob/SM-1001",
   },
   {
     id: "aq-aisha-carter",

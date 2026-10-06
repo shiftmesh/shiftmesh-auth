@@ -1,10 +1,24 @@
-import { PlaceholderPage } from "@/components/layout/placeholder-page";
+import { VobQueueHeader } from "@/components/vob/vob-queue-header";
+import { VobSummaryCards } from "@/components/vob/vob-summary-cards";
+import { VobWorkQueue } from "@/components/vob/vob-work-queue";
+import { listVobQueue } from "@/data/vob";
 
-export default function VobPage() {
+export default async function VobQueuePage({
+  searchParams,
+}: {
+  searchParams: Promise<{ q?: string }>;
+}) {
+  const { q } = await searchParams;
+  const rows = listVobQueue(q);
+
   return (
-    <PlaceholderPage
-      title="VOB"
-      description="Verification of Benefits workflows will be added in a later MVP slice."
-    />
+    <div className="mx-auto flex max-w-[90rem] flex-col gap-8">
+      <VobQueueHeader query={q} />
+      <p className="text-sm text-slate-500">
+        Fictional development data — no real patient information.
+      </p>
+      <VobSummaryCards />
+      <VobWorkQueue rows={rows} />
+    </div>
   );
 }
