@@ -11,6 +11,8 @@ This repository is an **MVP prototype**. It is not a production healthcare syste
 - Do not commit secrets, credentials, or `.env.local` files.
 - Product screens beyond route placeholders are not built yet.
 
+See [SECURITY.md](./SECURITY.md) for PHI rules and a known development-only `braces`/`eslint-config-next` advisory.
+
 ## Stack
 
 - Next.js (App Router)
