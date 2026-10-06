@@ -1,3 +1,4 @@
+import Link from "next/link";
 import {
   OperationalBadge,
   authorizationBadgeTone,
@@ -7,6 +8,7 @@ import {
   authorizationRisk,
   authorizationRiskNotes,
 } from "@/lib/authorization-display";
+import { getPaCaseForPatient } from "@/data/prior-authorizations";
 import type { PatientAuthorizationSummary } from "@/types/patient";
 
 function Metric({
@@ -33,8 +35,10 @@ function Metric({
 }
 
 export function AuthorizationSummary({
+  patientId,
   authorization,
 }: {
+  patientId: string;
   authorization: PatientAuthorizationSummary;
 }) {
   const showUtilization = authorization.approvedUnits > 0;
@@ -47,6 +51,10 @@ export function AuthorizationSummary({
   const notes = authorizationRiskNotes(authorization);
   const expirationNote = notes.find((note) => note.toLowerCase().includes("expir"));
   const unitsNote = notes.find((note) => note.toLowerCase().includes("unit"));
+  const paCase = getPaCaseForPatient(patientId);
+  const workspaceHref = paCase
+    ? `/prior-authorizations/${paCase.id}`
+    : "/prior-authorizations";
 
   return (
     <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
@@ -54,16 +62,15 @@ export function AuthorizationSummary({
         <div>
           <h2 className="text-base font-semibold text-slate-900">Authorization summary</h2>
           <p className="mt-1 text-sm text-slate-600">
-            Read-only operational view. The authorization workspace is not included
-            in this feature.
+            Read-only operational view. Open the workspace to work the authorization case.
           </p>
         </div>
-        <button
-          type="button"
+        <Link
+          href={workspaceHref}
           className="rounded-lg bg-[#0c2340] px-3 py-2 text-sm font-medium text-white"
         >
           Open Authorization Workspace
-        </button>
+        </Link>
       </div>
 
       <p className="mb-4">
