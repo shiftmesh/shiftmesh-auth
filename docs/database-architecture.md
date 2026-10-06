@@ -867,7 +867,7 @@ Scheduler reads use security-definer views. Each view checks that `auth.uid()` h
 | `scheduler_coverage_summary` | Patient code and display name, payer name, plan type, `coverage_rank`, `eligibility_status`, effective and termination dates, `member_id_masked`, `group_number_masked` | Full `member_id`, full `group_number` |
 | `scheduler_authorization_summary` | Case code, service, queue status, eligibility of the linked coverage, current decision kind, expiration date, remaining units from the utilization view | Authorization number, payer reference, confirmation number, follow-up notes |
 
-`member_id_masked` and `group_number_masked` keep the last four characters and replace the rest with a bullet mask. When a value is missing, the masked column is null. The result set omits the raw identifier columns. VOB benefit amounts and evidence notes stay off these views. Scheduler sees coverage and authorization status, not the verification file.
+`member_id_masked` and `group_number_masked` keep the last four characters and replace the rest with a bullet mask. When a value is missing, the masked column is null. Values of four characters or fewer are fully masked, because the last four characters would be the whole identifier. The result set omits the raw identifier columns. VOB benefit amounts and evidence notes stay off these views. Scheduler sees coverage and authorization status, not the verification file.
 
 Because these views are the only scheduler grant, a client using the scheduler membership cannot clear a block, edit eligibility, or read a full member id by selecting the base table.
 
