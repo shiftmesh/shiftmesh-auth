@@ -21,7 +21,7 @@ export function ProfileTabContent({
     case "vob":
       return <VobSummary patientId={patient.id} vob={patient.vob} />;
     case "authorization":
-      return <AuthorizationSummary authorization={patient.authorization} />;
+      return <AuthorizationSummary patientId={patient.id} authorization={patient.authorization} />;
     case "documents":
       return (
         <DocumentChecklist
