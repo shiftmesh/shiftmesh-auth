@@ -1,10 +1,10 @@
 import type { ActionQueueItem } from "@/types/action-queue";
-import type { Patient } from "@/types/patient";
 import type { PriorAuthorization } from "@/types/prior-authorization";
 import type { Vob } from "@/types/vob";
+import { patients } from "@/data/patients";
 
-/** Empty collections until product screens are built. Fictional data only. */
-export const mockPatients: Patient[] = [];
+/** Roster source of truth is `patients.ts`. Fictional data only. */
+export const mockPatients = patients;
 
 export const mockVobs: Vob[] = [];
 

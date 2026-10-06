@@ -8,3 +8,4 @@ Rules:
 - Never commit, paste, or request real PHI.
 - Do not connect live payer, EHR, AI, or database APIs in this phase.
 - Command Center aggregates live in `dashboard.ts` (fictional view models only).
+- Patient roster and profiles live in `patients.ts` (DEVELOPMENT DATA ONLY — NO REAL PHI).

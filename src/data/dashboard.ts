@@ -69,6 +69,7 @@ export const dashboardMetrics: DashboardMetric[] = [
 export const dashboardActionQueue: DashboardActionItem[] = [
   {
     id: "aq-michael-reed",
+    patientId: "SM-1004",
     priority: "critical",
     patientName: "Michael Reed",
     program: "SUD",
@@ -79,6 +80,7 @@ export const dashboardActionQueue: DashboardActionItem[] = [
   },
   {
     id: "aq-sophia-bennett",
+    patientId: "SM-1005",
     priority: "critical",
     patientName: "Sophia Bennett",
     program: "PHP",
@@ -89,6 +91,7 @@ export const dashboardActionQueue: DashboardActionItem[] = [
   },
   {
     id: "aq-maria-thompson",
+    patientId: "SM-1001",
     priority: "urgent",
     patientName: "Maria Thompson",
     program: "TMS",
@@ -99,6 +102,7 @@ export const dashboardActionQueue: DashboardActionItem[] = [
   },
   {
     id: "aq-aisha-carter",
+    patientId: "SM-1003",
     priority: "urgent",
     patientName: "Aisha Carter",
     program: "IOP",
@@ -109,6 +113,7 @@ export const dashboardActionQueue: DashboardActionItem[] = [
   },
   {
     id: "aq-daniel-brooks",
+    patientId: "SM-1002",
     priority: "high",
     patientName: "Daniel Brooks",
     program: "Psychiatry",
