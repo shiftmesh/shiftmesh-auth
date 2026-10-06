@@ -65,52 +65,40 @@ export function VobWorkQueue({
         </p>
       </header>
       <div className="overflow-x-auto">
-        <table className="w-full table-fixed border-collapse text-left text-[15px] leading-6">
+        <table className="w-full min-w-[78rem] border-collapse text-left text-[15px] leading-6">
           <caption className="sr-only">
             Fictional VOB work queue of patients requiring verification
           </caption>
-          <colgroup>
-            <col className="w-[7rem]" />
-            <col className="w-[14%]" />
-            <col className="w-[7rem]" />
-            <col className="w-[14%]" />
-            <col className="w-[8.5rem]" />
-            <col className="w-[8.5rem]" />
-            <col className="w-[7.5rem]" />
-            <col className="w-[8.5rem]" />
-            <col className="w-[6.5rem]" />
-            <col className="w-[7.5rem]" />
-          </colgroup>
           <thead>
             <tr className="border-b border-slate-200 text-xs tracking-wide text-slate-500 uppercase">
-              <th scope="col" className="py-2.5 pr-3 font-medium">
+              <th scope="col" className="py-2.5 pr-4 font-medium whitespace-nowrap">
                 Priority
               </th>
-              <th scope="col" className="py-2.5 pr-3 font-medium">
+              <th scope="col" className="py-2.5 pr-4 font-medium whitespace-nowrap">
                 Patient
               </th>
-              <th scope="col" className="py-2.5 pr-3 font-medium">
+              <th scope="col" className="py-2.5 pr-4 font-medium whitespace-nowrap">
                 Program
               </th>
-              <th scope="col" className="py-2.5 pr-3 font-medium">
+              <th scope="col" className="min-w-[11rem] py-2.5 pr-4 font-medium whitespace-nowrap">
                 Payer
               </th>
-              <th scope="col" className="py-2.5 pr-3 font-medium">
+              <th scope="col" className="py-2.5 pr-4 font-medium whitespace-nowrap">
                 Eligibility
               </th>
-              <th scope="col" className="py-2.5 pr-3 font-medium">
+              <th scope="col" className="py-2.5 pr-4 font-medium whitespace-nowrap">
                 VOB Status
               </th>
-              <th scope="col" className="py-2.5 pr-3 font-medium">
+              <th scope="col" className="py-2.5 pr-4 font-medium whitespace-nowrap">
                 PA Requirement
               </th>
-              <th scope="col" className="py-2.5 pr-3 font-medium">
+              <th scope="col" className="py-2.5 pr-4 font-medium whitespace-nowrap">
                 Owner
               </th>
-              <th scope="col" className="py-2.5 pr-3 font-medium">
+              <th scope="col" className="py-2.5 pr-4 font-medium whitespace-nowrap">
                 Due
               </th>
-              <th scope="col" className="py-2.5 font-medium">
+              <th scope="col" className="py-2.5 font-medium whitespace-nowrap">
                 Action
               </th>
             </tr>
@@ -121,13 +109,13 @@ export function VobWorkQueue({
                 key={patient.id}
                 className="border-b border-slate-100 last:border-0 hover:bg-slate-50/80"
               >
-                <td className="py-3.5 pr-3 align-middle">
+                <td className="py-3.5 pr-4 align-middle">
                   <StatusBadge
                     label={priorityLabel(vob.priority)}
                     variant={vob.priority}
                   />
                 </td>
-                <td className="py-3.5 pr-3 align-middle">
+                <td className="py-3.5 pr-4 align-middle">
                   <Link
                     href={`/patients/${patient.id}`}
                     className="font-semibold text-[#0c2340] underline decoration-[#0c2340]/40 underline-offset-4 hover:decoration-[#0c2340]"
@@ -135,31 +123,31 @@ export function VobWorkQueue({
                     {patient.displayName}
                   </Link>
                 </td>
-                <td className="py-3.5 pr-3 align-middle text-slate-700">
+                <td className="py-3.5 pr-4 align-middle text-slate-700">
                   {patient.program}
                 </td>
-                <td className="py-3.5 pr-3 align-middle text-slate-700">
+                <td className="py-3.5 pr-4 align-middle text-slate-700">
                   {patient.insurance.primaryPayer}
                 </td>
-                <td className="py-3.5 pr-3 align-middle">
+                <td className="py-3.5 pr-4 align-middle">
                   <OperationalBadge
                     label={vob.eligibilityStatus}
                     tone={eligibilityTone(vob.eligibilityStatus)}
                   />
                 </td>
-                <td className="py-3.5 pr-3 align-middle">
+                <td className="py-3.5 pr-4 align-middle">
                   <OperationalBadge
                     label={vob.queueStatus}
                     tone={queueVobTone(vob.queueStatus)}
                   />
                 </td>
-                <td className="py-3.5 pr-3 align-middle">
+                <td className="py-3.5 pr-4 align-middle">
                   <OperationalBadge
                     label={vob.paRequirement}
                     tone={paTone(vob.paRequirement)}
                   />
                 </td>
-                <td className="py-3.5 pr-3 align-middle text-slate-700">{vob.owner}</td>
+                <td className="py-3.5 pr-4 align-middle text-slate-700">{vob.owner}</td>
                 <td className={`py-3.5 pr-3 align-middle ${dueClass(vob.dueDate, vob.priority)}`}>
                   {vob.dueDate}
                 </td>
