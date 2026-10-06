@@ -3,12 +3,24 @@ import { Sidebar } from "@/components/layout/sidebar";
 
 type AppShellProps = {
   children: ReactNode;
+  displayName: string;
+  roleLabel: string;
+  organizationName: string;
 };
 
-export function AppShell({ children }: AppShellProps) {
+export function AppShell({
+  children,
+  displayName,
+  roleLabel,
+  organizationName,
+}: AppShellProps) {
   return (
     <div className="flex min-h-full">
-      <Sidebar />
+      <Sidebar
+        displayName={displayName}
+        roleLabel={roleLabel}
+        organizationName={organizationName}
+      />
       <main className="min-w-0 flex-1 overflow-x-hidden bg-[#eef2f6] px-6 py-7 lg:px-10 lg:py-8">
         {children}
       </main>
