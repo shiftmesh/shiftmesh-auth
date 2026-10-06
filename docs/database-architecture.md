@@ -13,12 +13,12 @@ The prototype UI and mock types stay the product language. The database corrects
 3. **Names and payer reference numbers are attributes.** `display_name`, `member_id`, and `authorization_number` are never primary keys or foreign keys.
 4. **History is new rows.** A change of insurance inserts an `insurance_coverages` row and supersedes the previous row. A new verification inserts a `vob_cases` row. A reauthorization inserts a `prior_authorization_cases` row linked by `previous_authorization_case_id`. Historical decision, evidence, and authorization numbers stay on the original rows.
 5. **UNKNOWN is a stored state.** Prior-authorization requirement uses `yes | no | unknown`. The default is `unknown`. Resolving it to `yes` or `no` requires a member and a timestamp. No default, trigger, or job may write `no` in place of `unknown`.
-6. **Eligibility is a gate.** `active | inactive | pending | unable_to_verify` are distinct. `unable_to_verify` is not stored or treated as `inactive`. When organization settings say inactive coverage blocks the workflow, a prior-authorization case tied to inactive coverage cannot be submitted.
+6. **Eligibility is the gate.** `active | inactive | pending | unable_to_verify` are distinct. `unable_to_verify` stays a human-review state and is never stored or treated as `inactive`. When the organization rule is on, authorization progression reads the linked coverage and linked VOB eligibility. A human-readable block reason may explain that state. It cannot open or close the gate by itself.
 7. **Facts are typed.** Instants are `timestamptz`. Calendar dates are `date`. Units are `integer`. Money is `numeric(12,2)`. Percents are `numeric(5,2)`. Unknown measurements are `null`, which is different from zero.
 8. **Derived numbers stay derived.** Remaining units, remaining deductible, remaining out-of-pocket, overdue follow-up, expiration risk, and low-unit alerts are calculated. They are not editable columns.
 9. **Evidence and audit are append-oriented.** Verification evidence and audit events are inserted. Corrections add a new row. Audit payloads record operational field changes and omit clinical content, member identifiers, and free-text that may contain clinical detail.
 10. **The database records operations.** It stores checklist status, eligibility, payer decisions entered by staff, and utilization counts. It does not encode diagnosis, medical-necessity determination, approval probability, autonomous payer decisions, or autonomous appeal submission. `appeal_recommended_for_review` is a staff flag only.
-11. **Row Level Security is part of the design.** Supabase `authenticated` access is limited to organizations where `auth.uid()` has an active membership. Role differences (Administrator, Manager, VOB/PA Specialist, Scheduler) narrow writes. The service role is not a client credential and is out of scope for this specification.
+11. **Row Level Security is part of the design.** Supabase Auth identifies the person. `profiles.id` references `auth.users.id`. `organization_members` is the authority for tenant and role. Auth user metadata is not the authorization source. Scheduler reads go through least-privilege views that omit full member and group numbers. The service role is not a client credential and is out of scope for this specification.
 12. **Prototype settings that express rules become data.** Organization rules live in `organization_settings`. Notification rows and notification preferences are different tables.
 
 PostgreSQL 15+ `gen_random_uuid()` is the assumed UUID default. Supabase provides it without a separate extension.
@@ -78,7 +78,9 @@ Benefits, the current review, the current submission, and the current payer foll
 | `created_at` | `timestamptz` | no | |
 | `updated_at` | `timestamptz` | no | |
 
-Email and credentials stay in Supabase Auth. A later migration inserts a profile when an auth user is created. Invitation workflow before an auth user exists is deferred, so `organization_members.profile_id` is required.
+Supabase Auth is the identity provider. `profiles.id` is the same UUID as `auth.users.id` and references it. Email and credentials stay in Supabase Auth. A later migration inserts a profile when an auth user is created. Invitation workflow before an auth user exists is deferred, so `organization_members.profile_id` is required.
+
+Role and tenant live on `organization_members`. `auth.users` raw app metadata and user metadata are not the authority for organization, role, or permission. A later token claim may cache a role for convenience. Any check still reads `organization_members` for an active membership.
 
 ### `organization_members`
 
@@ -124,7 +126,7 @@ There is no column that disables the `unknown` requirement state.
 | `organization_id` | `uuid` | no | Foreign key to `organizations` |
 | `series` | `text` | no | `patient`, `vob`, or `prior_authorization` |
 | `prefix` | `text` | no | `SM`, `VOB`, or `PA` |
-| `next_value` | `integer` | no | Next integer to assign. Display form is `{prefix}-{value}`, for example `SM-1001` |
+| `next_value` | `integer` | no | Next integer to assign. Display form is `{prefix}-{value}`, for example `SM-1001`. After a seed load, this is one greater than the highest code already stored for that series |
 
 Primary key is `(organization_id, series)`.
 
@@ -156,8 +158,8 @@ One row is one policy period for one patient. A patient has many rows over time.
 | `group_number` | `text` | yes | Immutable after insert |
 | `plan_type` | `text` | yes | |
 | `subscriber_relationship` | `text` | yes | |
-| `is_primary` | `boolean` | no | |
-| `eligibility_status` | `eligibility_status` | no | Current status of this policy. History of verifications lives on `vob_cases` |
+| `coverage_rank` | `smallint` | no | Coordination order. `1` is primary, `2` is secondary. `3` and above are reserved for later coordination-of-benefits order |
+| `eligibility_status` | `eligibility_status` | no | Authoritative current status of this policy. History of verifications lives on `vob_cases` |
 | `effective_on` | `date` | no | |
 | `termination_on` | `date` | yes | |
 | `superseded_at` | `timestamptz` | yes | Set when a replacement policy row is created |
@@ -165,11 +167,15 @@ One row is one policy period for one patient. A patient has many rows over time.
 | `created_at` | `timestamptz` | no | |
 | `updated_at` | `timestamptz` | no | |
 
-Same policy, new verification: insert a `vob_cases` row. The coverage row may update `eligibility_status` only.
+A patient may have more than one active coverage at the same time. Active means `superseded_at` is null. The model does not limit a patient to a single active coverage.
+
+`coverage_rank` orders those policies. Rank `1` is primary and rank `2` is secondary. Higher ranks remain valid so later coordination-of-benefits order does not need a new table. A partial unique index allows one current row per patient and rank. Two current primary rows are rejected. A current primary plus a current secondary is allowed. Historical rows keep their rank and do not occupy the current slot once `superseded_at` is set.
+
+Same policy, new verification: insert a `vob_cases` row. The coverage row may update `eligibility_status` only, and only from that verification.
 
 Different payer, member, or group: insert a new coverage row, set `superseded_at` and `superseded_by_coverage_id` on the old row, and leave the old payer and member values in place.
 
-A partial unique index allows one current primary coverage per patient (`is_primary` and `superseded_at is null`). Additional current non-primary rows are allowed.
+`eligibility_status` on the coverage row is the authoritative current eligibility for that policy. `unable_to_verify` remains its own value. Recording it does not write `inactive`.
 
 ### `vob_cases`
 
@@ -188,7 +194,7 @@ One row is one verification episode for one patient and one coverage. The same p
 | `owner_member_id` | `uuid` | yes | |
 | `due_on` | `date` | yes | |
 | `review_outcome` | `vob_review_outcome` | yes | |
-| `eligibility_status` | `eligibility_status` | no | Snapshot for this episode |
+| `eligibility_status` | `eligibility_status` | no | Authoritative snapshot for this episode. `unable_to_verify` is not `inactive` |
 | `eligibility_effective_on` | `date` | yes | |
 | `eligibility_termination_on` | `date` | yes | |
 | `coverage_status_text` | `text` | yes | Payer wording. The workflow gate is `eligibility_status` |
@@ -304,19 +310,36 @@ One row is one authorization episode. Reauthorization inserts another row.
 | `follow_up_notes` | `text` | yes | |
 | `additional_information_requested` | `boolean` | no | Default `false` |
 | `additional_information_detail` | `text` | yes | |
-| `workflow_block_reason` | `workflow_block_reason` | yes | `null` means the case is not blocked |
+| `workflow_block_reason` | `workflow_block_reason` | yes | Optional explanation for the UI and audit. Not a gate. Clearing it does not make eligibility active |
 | `created_by_member_id` | `uuid` | yes | |
 | `created_at` | `timestamptz` | no | |
 | `updated_at` | `timestamptz` | no | |
 
 `submission_blocked`, `follow_up_overdue`, expiration risk, and low-unit state are not columns.
 
-- Submission is blocked when `workflow_block_reason` is not null, and also when organization settings require complete documentation or human review and those conditions are unmet. The work queue reads the reason plus the checklist and `review_status`.
 - Follow-up is overdue when `next_follow_up_on` is before the current date in the organization time zone.
 - Expiration risk is computed from the current `pa_decisions.expiration_on` and the organization day thresholds.
 - Low units are computed from the utilization view and `low_unit_threshold`.
+- Documentation and human-review gates read checklist rows, `review_status`, and `organization_settings`. They do not read `workflow_block_reason`.
 
-Inactive coverage: if `organization_settings.inactive_coverage_blocks_workflow` is true and the linked coverage has `eligibility_status = inactive`, the case’s `workflow_block_reason` is `inactive_coverage`. A check constraint refuses `submitted = true` while that reason is set. Clearing the block requires a coverage review that records `active` eligibility, or an explicit new coverage row. `pending` and `unable_to_verify` use their own reasons (`human_review_required`, `unable_to_verify`) and are not rewritten to `inactive`.
+#### Eligibility remains authoritative
+
+The relevant eligibility for a prior-authorization case is:
+
+- `insurance_coverages.eligibility_status` on `coverage_id`
+- `vob_cases.eligibility_status` on `vob_case_id`, when that link is present
+
+Those columns are the gate. `workflow_block_reason` and `blocked_stage` explain the stop for staff and for audit. A write that sets either of them, or clears them, does not change eligibility and does not permit progression on its own.
+
+When `organization_settings.inactive_coverage_blocks_workflow` is true, a later trigger rejects progression while either relevant eligibility value is `inactive`. Progression means a write that sets `submitted` to true, moves `current_stage` to `4` or beyond, or sets `queue_status` to any value in the submitted set (`submitted` through `reauthorization_needed`). The trigger joins the coverage row, the linked VOB row, and the organization setting at write time. It does not consult `workflow_block_reason`. A stale or manually cleared reason cannot admit a case whose coverage or linked VOB is still `inactive`.
+
+A case that was already submitted while eligibility was active stays as history if eligibility later becomes `inactive`. The trigger does not clear `submitted`, delete the case, or rewrite the decision. It refuses further stage or queue movement. Operational follow-up notes on that historical case may still be recorded.
+
+The gate is per linked policy. Another active coverage on the same patient, such as a secondary policy, does not open progression for a case whose own `coverage_id` is `inactive`.
+
+`unable_to_verify` is not `inactive`. It does not trip the inactive-coverage trigger. It remains a human-review state: submission still waits on the organization’s human-review rule and a completed review, and no write rewrites `unable_to_verify` into `inactive` or into `pa_requirement = no`.
+
+Staff may store `workflow_block_reason = inactive_coverage` when the gate is closed, and `unable_to_verify` or `human_review_required` when those states apply. The application treats that value as a label. Enforcement reads eligibility, checklist, and review state.
 
 A later VOB must not update `pa_requirement` on an existing authorization case. A new determination creates a new VOB case. If staff open a new authorization episode, that episode copies the requirement at insert time.
 
@@ -486,7 +509,8 @@ Insert-only. The table has no `updated_at`. Application grants do not include up
 | Money | `numeric(12,2)` | `copay_amount`, `deductible_amount` |
 | Percent | `numeric(5,2)` | `coinsurance_percent` |
 | Short phrase | `text` | Payer name, program, service, operational notes |
-| Flag | `boolean` | `is_primary`, `submitted`, `appeal_recommended_for_review` |
+| Flag | `boolean` | `submitted`, `appeal_recommended_for_review` |
+| Coverage order | `smallint` | `coverage_rank` (`1` primary, `2` secondary, higher ranks later) |
 | Safe audit diff | `jsonb` | `change_metadata` |
 | Stage | `smallint` | `current_stage`, `blocked_stage` |
 
@@ -562,7 +586,7 @@ Composite foreign keys include `organization_id` so a child cannot attach an ide
 
 `audit_events.entity_id` is intentionally not a foreign key. Audit rows must remain after operational retention rules change, and a single column points at more than one table.
 
-Member foreign keys are composite `(organization_id, member_id)` so an owner, verifier, or actor is a member of that same organization.
+Member foreign keys are composite `(organization_id, organization_members.id)` so an owner, verifier, or actor is a member of that same organization. This is the membership id, not `insurance_coverages.member_id`.
 
 ## 6. Unique constraints
 
@@ -572,7 +596,7 @@ Member foreign keys are composite `(organization_id, member_id)` so an owner, ve
 | `organization_members` | `(organization_id, id)` |
 | `patients` | `(organization_id, id)` and `(organization_id, patient_code)` |
 | `insurance_coverages` | `(organization_id, id)` |
-| `insurance_coverages` | partial unique `(organization_id, patient_id)` where `is_primary` and `superseded_at is null` |
+| `insurance_coverages` | partial unique `(organization_id, patient_id, coverage_rank)` where `superseded_at is null` |
 | `vob_cases` | `(organization_id, id)` and `(organization_id, vob_code)` |
 | `vob_checklist_items` | `(vob_case_id, item_code)` |
 | `vob_verification_evidence` | `(organization_id, id)` |
@@ -593,6 +617,7 @@ Member foreign keys are composite `(organization_id, member_id)` so an owner, ve
 | Series names are known | `series in ('patient', 'vob', 'prior_authorization')` |
 | Expiration thresholds nest | `expiration_urgent_days <= expiration_high_days <= expiration_upcoming_days`, all `>= 0` |
 | Follow-up and unit settings are usable | `payer_follow_up_days > 0` and `low_unit_threshold >= 0` |
+| Coverage rank is usable | `coverage_rank >= 1`. No upper bound, so later coordination-of-benefits ranks fit the same column |
 | Coverage dates are ordered | `termination_on is null or termination_on >= effective_on` |
 | Supersession is complete | A superseding id is present only when `superseded_at` is present, and a row does not supersede itself |
 | VOB stage | `current_stage between 1 and 6` |
@@ -602,7 +627,7 @@ Member foreign keys are composite `(organization_id, member_id)` so an owner, ve
 | Evidence does not replace itself | `supersedes_evidence_id is distinct from id` |
 | Reauthorization is another row | `previous_authorization_case_id is null or previous_authorization_case_id <> id` |
 | Submission has a time | `submitted = false or submitted_at is not null` |
-| Inactive coverage blocks submission | `submitted = false or workflow_block_reason is distinct from 'inactive_coverage'` |
+| Inactive eligibility blocks progression | Trigger, not a check on `workflow_block_reason`. Reject submission, stage `4+`, or a submitted-set `queue_status` when `inactive_coverage_blocks_workflow` is true and the linked coverage or linked VOB `eligibility_status` is `inactive` |
 | Submitted workflow has been submitted | Queue statuses from `submitted` through `reauthorization_needed` require `submitted = true` |
 | Decision shape | `kind = 'none'` or `decision_on` is present. `denied` requires `approved_units = 0`. Unit counts are `>= 0`. `expiration_on` is null or on/after `effective_on` |
 | Utilization | `used_units >= 0` |
@@ -636,6 +661,8 @@ Database values are lowercase snake case. The application keeps the current labe
 | `inactive` | Inactive |
 | `pending` | Pending |
 | `unable_to_verify` | Unable to Verify |
+
+`unable_to_verify` is a human-review state. It is not a synonym of `inactive`, and it is not stored in the inactive-coverage gate.
 
 ### `requirement_answer`
 
@@ -714,6 +741,8 @@ The legacy `src/types/vob.ts` values `draft | in_progress | complete | needs_rev
 
 `inactive_coverage`, `unable_to_verify`, `documentation_incomplete`, `human_review_required`.
 
+These values are explanations. `inactive_coverage` may be shown when eligibility is `inactive`. `unable_to_verify` may be shown when eligibility is `unable_to_verify`. Neither value is the rule that allows or refuses progression.
+
 ### `action_priority`
 
 `critical`, `urgent`, `high`, `normal`.
@@ -774,7 +803,7 @@ organizations 1 ──── * audit_events
 | --- | --- |
 | Organization to patients, cases, actions, notifications, audits | One to many |
 | Profile to memberships | One to many |
-| Patient to coverages | One to many |
+| Patient to coverages | One to many, including more than one active coverage ordered by `coverage_rank` |
 | Patient to VOB cases | One to many |
 | Patient to authorization cases | One to many |
 | Coverage to VOB cases | One to many |
@@ -810,7 +839,7 @@ Patient activity in the profile is a filtered read of `audit_events` for that pa
 
 ## 11. Multi-tenant and Row Level Security strategy
 
-Supabase Auth identifies the person as `auth.uid()`, which equals `profiles.id`. Membership decides the tenant.
+Supabase Auth identifies the person as `auth.uid()`, which equals `profiles.id` and `auth.users.id`. Membership and role come from `organization_members` where `status = active`. Auth metadata is not read as the role source.
 
 A later migration adds a security-definer function, private to the database, that returns the organization ids where that user has an `organization_members` row with `status = active`. Policies call that function. They do not trust an `organization_id` sent from the browser unless the membership row confirms it.
 
@@ -818,14 +847,29 @@ Every tenant table includes `organization_id`. Policies follow one shape: the ro
 
 | Role | Intended access inside the member’s organizations |
 | --- | --- |
-| Scheduler | Select patients, coverages, VOB cases, authorization cases, current decisions, and utilization balances. No inserts or updates on those tables. No writes to settings, membership, or evidence |
-| VOB/PA Specialist | Scheduler read access, plus insert and update on patients, coverages, VOB cases, checklist items, evidence, authorization cases, document items, decisions, utilization, and action items. Insert notifications addressed to members of the same organization. No changes to membership, roles, or organization settings |
+| Scheduler | Select least-privilege views only. No select on base `insurance_coverages` rows, which contain full `member_id` and `group_number`. No inserts or updates on patients, coverages, VOB, authorization, decisions, utilization, settings, membership, or evidence |
+| VOB/PA Specialist | Select and update operational tables, including full coverage identifiers. Insert and update patients, coverages, VOB cases, checklist items, evidence, authorization cases, document items, decisions, utilization, and action items. Insert notifications addressed to members of the same organization. No changes to membership, roles, or organization settings |
 | Manager | Specialist access, plus update of action-item owner and priority. Select across operational queues. No changes to membership or organization settings |
 | Administrator | Manager access, plus insert and update of members, roles, and organization settings |
 
 `audit_events` accepts inserts from active members and selects for active members of that organization. It does not accept updates or deletes from any application role. Administrators are included in that restriction.
 
-`notification_preferences` are readable and writable by the member who owns them, and readable by administrators of that organization.
+`notification_preferences` are readable and writable by the member who owns them, and readable by administrators of that organization. Preference rows are not notification rows. Creating a preference does not create a notification, and marking a notification read does not change preferences.
+
+#### Scheduler least privilege
+
+Scheduler access is minimum-necessary. The base table policies for `insurance_coverages` allow select only when `current_app_role(organization_id)` is `administrator`, `manager`, or `vob_pa_specialist`. There is no scheduler select policy on that table.
+
+Scheduler reads use security-definer views. Each view checks that `auth.uid()` has an active membership in the row’s organization and that the membership role is `scheduler`. The view owner may read `insurance_coverages.member_id` and `group_number` inside the view body. The granted result set does not include those columns. Administrators, managers, and specialists read the base table with their own policies. They do not need these views.
+
+| View | Exposes | Withholds |
+| --- | --- | --- |
+| `scheduler_coverage_summary` | Patient code and display name, payer name, plan type, `coverage_rank`, `eligibility_status`, effective and termination dates, `member_id_masked`, `group_number_masked` | Full `member_id`, full `group_number` |
+| `scheduler_authorization_summary` | Case code, service, queue status, eligibility of the linked coverage, current decision kind, expiration date, remaining units from the utilization view | Authorization number, payer reference, confirmation number, follow-up notes |
+
+`member_id_masked` and `group_number_masked` keep the last four characters and replace the rest with a bullet mask. When a value is missing, the masked column is null. The result set omits the raw identifier columns. VOB benefit amounts and evidence notes stay off these views. Scheduler sees coverage and authorization status, not the verification file.
+
+Because these views are the only scheduler grant, a client using the scheduler membership cannot clear a block, edit eligibility, or read a full member id by selecting the base table.
 
 Anon key access, once the client exists, is the `authenticated` role under these policies. A service-role key bypasses Row Level Security and stays off the client, out of `NEXT_PUBLIC_*` variables, and out of the repository.
 
@@ -840,7 +884,16 @@ Indexing for the policies and the work queues, to be created with the later migr
 
 ## 12. Audit strategy
 
-Each successful insert, update, or delete of an operational row inserts an `audit_events` row in the same organization. Status transitions use `action = status_change`. A later product decision can add `view` events for opening a patient, coverage, VOB case, or authorization case. The view payload contains the entity type and entity id only.
+Each successful insert, update, or delete of an operational row inserts an `audit_events` row in the same organization. Status transitions use `action = status_change`.
+
+The production audit model also records `action = view` when a member opens any of these sensitive records:
+
+- `patients`
+- `insurance_coverages`
+- `vob_cases`
+- `prior_authorization_cases`
+
+The view payload is organization, actor, `view`, entity type, entity id, and `occurred_at`. It does not copy identifiers, eligibility notes, or clinical text. Application view logging is not built in this phase. The `audit_action` value and the entity list above are the contract for that later wiring. No screen writes view events until that work is approved.
 
 `change_metadata` lists operational fields that changed and their stored enum or numeric values. Examples of fields that may appear: `queue_status`, `eligibility_status`, `pa_requirement`, `owner_member_id`, `due_on`, `used_units`, `decision.kind`.
 
@@ -869,7 +922,7 @@ The files under `src/data/` stay the prototype source until a later task connect
 | `unreadNotifications` | Count of `notifications` where `read_at` is null |
 | `OperationalPatient.id` such as `SM-1001` | `patients.patient_code`. A new `patients.id` UUID becomes the relational id |
 | `OperationalPatient.displayName`, `program` | `patients.display_name`, `patients.program` |
-| `PatientInsurance` | One current `insurance_coverages` row, plus older rows when insurance changes |
+| `PatientInsurance` | One or more current `insurance_coverages` rows (`coverage_rank` 1 primary, 2 secondary), plus superseded rows when insurance changes |
 | `PatientVobSummary` and `VobWorkspaceRecord` | One `vob_cases` row. Repeated verification becomes another row, not an overwrite |
 | `VobWorkspaceRecord.evidence` | One or more `vob_verification_evidence` rows |
 | `VobWorkspaceRecord.checklist` | `vob_checklist_items` |
@@ -890,7 +943,7 @@ The files under `src/data/` stay the prototype source until a later task connect
 | `PatientActivityItem` | `audit_events` |
 | `DashboardMetric`, pipeline, reports, expiration tables | Queries and views over the tables above. Not stored as their own entities |
 | `src/types/vob.ts` `Vob` and `mockVobs` | Unused stub. Superseded by `vob_cases` |
-| `src/lib/auth/` placeholder | `profiles`, `organization_members`, and RLS |
+| `src/lib/auth/` placeholder | Supabase Auth for identity, `profiles.id` referencing `auth.users.id`, and `organization_members` for tenant role |
 
 Route parameters that today are `SM-1001` or `PA-1002` can keep accepting the human code inside an organization. The database join key is the UUID. That wiring is a later application change and is out of scope here.
 
@@ -913,12 +966,13 @@ SQL files are not part of this task. When implementation is approved, create the
 13. `audit_events`.
 14. Unique `(organization_id, id)` constraints and composite foreign keys that depend on later tables.
 15. Partial unique indexes and check constraints.
-16. The utilization balance view.
-17. Row Level Security, the membership helper, policies, and grants.
-18. Indexes listed in section 11.
-19. Profile creation when an auth user is created.
+16. The utilization balance view and the scheduler summary views.
+17. Row Level Security, the membership and role helpers, policies, and grants. Scheduler selects are granted on the summary views only.
+18. The eligibility progression trigger on `prior_authorization_cases`.
+19. Indexes listed in section 11.
+20. Profile creation when an auth user is created. The profile id is the new `auth.users.id`. The trigger does not copy a role into auth metadata.
 
-Seed data, if added later, uses fictional `DEMO-` member identifiers and the existing invented roster. It is a separate task from the migration files.
+Seed data, if added later, uses fictional `DEMO-` member identifiers and may keep the existing invented `SM-10xx` and `PA-10xx` codes. After those rows are inserted, each `organization_counters.next_value` is set to one greater than the highest numeric suffix already stored for that series in that organization. The next allocated code is therefore new. The unique constraint on `(organization_id, patient_code)` and `(organization_id, case_code)` still rejects a duplicate if a counter is set too low. VOB codes follow the same rule when any `VOB-` values are seeded. Seed data stays a separate task from the migration files.
 
 ## 15. Items intentionally deferred
 
@@ -930,7 +984,7 @@ Seed data, if added later, uses fictional `DEMO-` member identifiers and the exi
 - Email, SMS, and push delivery. Notifications in this schema are in-app rows.
 - Command Center, Reports, and queue projections as materialized views. They can be ordinary queries first.
 - Automated jobs that move a case to `expiring_soon`, `expired`, or `reauthorization_needed`. The columns support those statuses. The job is later.
-- Column-level privileges that hide `member_id` from the Scheduler role. The first policies are row-level. A narrower column grant can follow if Scheduler access must exclude member identifiers.
+- Application writes of `audit_action = view`. The production model already names Patient, Insurance Coverage, VOB, and Prior Authorization as view-audited entities. Hooking screens to those inserts waits for a later task.
 - Break-glass support access, retention, and legal hold. Audit rows are append-only so those policies have a place to land.
 - Business associate agreements, encryption claims, and production hosting. This specification does not make the prototype a production system.
 - Clinical decision support of any kind: diagnosis logic, medical-necessity determination, approval prediction, autonomous payer decisions, and autonomous appeal submission.
@@ -940,16 +994,21 @@ Seed data, if added later, uses fictional `DEMO-` member identifiers and the exi
 - Human codes are unique per organization, including a new `vob_code`, so VOB history is addressable the same way patients and authorization cases are.
 - Insurance identity columns are immutable. Eligibility of the same policy can change. A different policy is a new coverage row.
 - VOB requirement and authorization requirement are both stored. An authorization case keeps the value it was opened with.
-- Inactive coverage blocks submission through `workflow_block_reason` and a check constraint, controlled by `inactive_coverage_blocks_workflow`.
+- Inactive eligibility blocks authorization progression through the linked coverage and linked VOB `eligibility_status`, together with `inactive_coverage_blocks_workflow`. `workflow_block_reason` is an explanation and is not that gate.
+- `unable_to_verify` stays a separate human-review state.
+- A patient may hold multiple active coverages. `coverage_rank` 1 is primary, 2 is secondary, and higher ranks leave room for later coordination of benefits.
 - Remaining units are a view over `approved_units` and `used_units`.
 - Remaining deductible and remaining out-of-pocket are calculated the same way and are not stored.
 - Notification preferences and notification rows are different tables.
-- Audit metadata records operational state changes and excludes direct identifiers and free-text clinical or payer narrative.
+- Audit metadata records operational state changes and excludes direct identifiers and free-text clinical or payer narrative. Production view audit covers Patient, Insurance Coverage, VOB, and Prior Authorization. Application view logging is not implemented yet.
+- Scheduler reads masked coverage summaries and authorization status views. Full `member_id` and `group_number` stay on the base table for Administrator, Manager, and VOB/PA Specialist.
+- Later fictional seeds may reuse `SM-10xx` and `PA-10xx`. Counters then start one past the highest seeded suffix.
+- Supabase Auth is the identity provider. `profiles.id` references `auth.users.id`. Role is stored on `organization_members`.
 
-## Unresolved questions
+## Resolved decisions
 
-1. Should Scheduler selects include `member_id` and `group_number`, or should those columns be withheld from that role in the first RLS migration?
-2. Which record views must write `audit_action = view` before production: patient only, or also coverage, VOB, and authorization?
-3. May a patient have more than one current non-primary coverage, as this schema allows, or should the first release allow only one current coverage?
-4. Should the first seed allocate codes with `organization_counters`, or insert the existing `SM-10xx` and `PA-10xx` values explicitly and then set the counters?
-5. Is Supabase Auth the identity provider for the first backend, with `profiles.id` required to equal `auth.users.id`?
+1. **Scheduler identifiers.** Scheduler has no policy that selects full `member_id` or `group_number`. Scheduling views expose coverage and authorization status, plus a last-four mask when a masked value is useful.
+2. **View audit.** The audit model records `view` for `patients`, `insurance_coverages`, `vob_cases`, and `prior_authorization_cases`. Screen logging is deferred.
+3. **Multiple active coverages.** Allowed. Primary and secondary are `coverage_rank` 1 and 2. Further ranks are allowed. The schema does not enforce a single active coverage.
+4. **Demo seeds.** Fictional `SM-10xx` and `PA-10xx` codes may be inserted as themselves. `organization_counters.next_value` is then set above the highest seeded code in that series.
+5. **Identity.** Supabase Auth issues identity. `profiles.id` references `auth.users.id`. Organization and role live on `organization_members`, which is the authorization source.
