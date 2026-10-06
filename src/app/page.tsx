@@ -1,10 +1,5 @@
-import { PlaceholderPage } from "@/components/layout/placeholder-page";
+import { CommandCenter } from "@/components/dashboard/command-center";
 
 export default function DashboardPage() {
-  return (
-    <PlaceholderPage
-      title="Dashboard"
-      description="The Authorization Command Center will be built here in a later iteration. This route is a placeholder only."
-    />
-  );
+  return <CommandCenter />;
 }
