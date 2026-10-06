@@ -1,5 +1,7 @@
 export const APP_NAME = "ShiftMesh Auth";
 
+export const APP_SUBTITLE = "Authorization Intelligence";
+
 export const APP_TAGLINE =
   "AI-assisted Verification of Benefits and Prior Authorization for behavioral health";
 

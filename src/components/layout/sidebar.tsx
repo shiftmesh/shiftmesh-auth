@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { APP_NAME, NAV_ITEMS } from "@/lib/constants";
+import { APP_NAME, APP_SUBTITLE, NAV_ITEMS } from "@/lib/constants";
 
 function isActivePath(href: string, pathname: string) {
   if (href === "/") {
@@ -15,10 +15,10 @@ export function Sidebar() {
   const pathname = usePathname();
 
   return (
-    <aside className="flex w-60 shrink-0 flex-col border-r border-slate-200 bg-slate-50">
-      <div className="border-b border-slate-200 px-4 py-5">
-        <p className="text-sm font-semibold text-slate-900">{APP_NAME}</p>
-        <p className="mt-1 text-xs text-slate-500">Behavioral health VOB &amp; PA</p>
+    <aside className="sticky top-0 flex h-screen w-60 shrink-0 flex-col bg-[#0c2340] text-slate-200">
+      <div className="border-b border-white/10 px-4 py-5">
+        <p className="text-sm font-semibold text-white">{APP_NAME}</p>
+        <p className="mt-1 text-xs text-slate-300">{APP_SUBTITLE}</p>
       </div>
       <nav aria-label="Main" className="flex flex-1 flex-col gap-0.5 p-3">
         {NAV_ITEMS.map((item) => {
@@ -29,8 +29,8 @@ export function Sidebar() {
               href={item.href}
               className={
                 active
-                  ? "rounded-md bg-slate-900 px-3 py-2 text-sm font-medium text-white"
-                  : "rounded-md px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-200"
+                  ? "rounded-md bg-white/12 px-3 py-2 text-sm font-medium text-white ring-1 ring-white/15"
+                  : "rounded-md px-3 py-2 text-sm font-medium text-slate-300 hover:bg-white/8 hover:text-white"
               }
             >
               {item.label}
@@ -38,6 +38,9 @@ export function Sidebar() {
           );
         })}
       </nav>
+      <p className="border-t border-white/10 px-4 py-3 text-[11px] text-slate-400">
+        Fictional demo data · No real PHI
+      </p>
     </aside>
   );
 }

@@ -9,7 +9,7 @@ export function AppShell({ children }: AppShellProps) {
   return (
     <div className="flex min-h-full">
       <Sidebar />
-      <main className="min-w-0 flex-1 bg-white p-8">{children}</main>
+      <main className="min-w-0 flex-1 bg-[#eef2f6] p-6 lg:p-8">{children}</main>
     </div>
   );
 }

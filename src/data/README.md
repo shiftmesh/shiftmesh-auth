@@ -7,3 +7,4 @@ Rules:
 - Use invented names, member IDs, and dates only.
 - Never commit, paste, or request real PHI.
 - Do not connect live payer, EHR, AI, or database APIs in this phase.
+- Command Center aggregates live in `dashboard.ts` (fictional view models only).
