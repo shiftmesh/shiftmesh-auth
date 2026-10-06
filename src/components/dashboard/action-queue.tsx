@@ -16,6 +16,14 @@ export function ActionQueue({ items }: { items: DashboardActionItem[] }) {
       subtitle="Cases requiring staff attention."
       emphasized
     >
+      <p className="mb-4 text-sm">
+        <Link
+          href="/action-queue"
+          className="font-medium text-[#0c2340] underline-offset-2 hover:underline"
+        >
+          View all actions
+        </Link>
+      </p>
       <div className="overflow-x-auto">
         <table className="w-full table-fixed border-collapse text-left text-[15px] leading-6">
           <caption className="sr-only">
