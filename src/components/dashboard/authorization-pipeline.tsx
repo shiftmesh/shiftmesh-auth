@@ -7,19 +7,19 @@ export function AuthorizationPipeline({ stages }: { stages: PipelineStage[] }) {
       title="Authorization Pipeline"
       subtitle="Population moving through VOB and prior authorization."
     >
-      <ol className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
+      <ol className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
         {stages.map((stage, index) => (
-          <li key={stage.id} className="relative">
-            <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-3">
-              <p className="text-xs font-medium text-slate-500">
+          <li key={stage.id} className="relative min-w-0">
+            <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-3.5">
+              <p className="text-xs leading-4 font-medium text-slate-500">
                 {index + 1}. {stage.label}
               </p>
-              <p className="mt-1 text-2xl font-semibold text-slate-900 tabular-nums">
+              <p className="mt-2 text-3xl font-semibold text-slate-900 tabular-nums">
                 {stage.count}
               </p>
             </div>
             {index < stages.length - 1 ? (
-              <p className="mt-1 text-center text-xs text-slate-400 lg:absolute lg:-right-2 lg:top-6 lg:mt-0">
+              <p className="mt-1 hidden text-center text-sm text-slate-400 xl:absolute xl:-right-2 xl:top-7 xl:mt-0 xl:block">
                 <span aria-hidden="true">→</span>
                 <span className="sr-only">then</span>
               </p>

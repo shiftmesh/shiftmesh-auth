@@ -11,16 +11,21 @@ const KIND_LABEL: Record<ActivityKind, string> = {
 export function RecentActivity({ items }: { items: DashboardActivity[] }) {
   return (
     <SectionCard title="Recent Activity" subtitle="Latest fictional workflow events.">
-      <ol className="space-y-3">
+      <ol className="space-y-3.5">
         {items.map((item) => (
-          <li key={item.id} className="flex items-start justify-between gap-4 border-b border-slate-100 pb-3 last:border-0 last:pb-0">
+          <li
+            key={item.id}
+            className="flex items-start justify-between gap-4 border-b border-slate-100 pb-3.5 last:border-0 last:pb-0"
+          >
             <div>
               <p className="text-xs font-medium tracking-wide text-slate-500 uppercase">
                 {KIND_LABEL[item.kind]}
               </p>
-              <p className="mt-0.5 text-sm text-slate-800">{item.summary}</p>
+              <p className="mt-1 text-[15px] text-slate-800">{item.summary}</p>
             </div>
-            <time className="shrink-0 text-xs text-slate-500">{item.timestampLabel}</time>
+            <time className="shrink-0 text-sm text-slate-500">
+              {item.timestampLabel}
+            </time>
           </li>
         ))}
       </ol>

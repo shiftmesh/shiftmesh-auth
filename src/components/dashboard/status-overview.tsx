@@ -10,12 +10,17 @@ function StatusList({
 }) {
   return (
     <div>
-      <h3 className="text-sm font-semibold text-slate-900">{title}</h3>
+      <h3 className="text-[15px] font-semibold text-slate-900">{title}</h3>
       <ul className="mt-3 divide-y divide-slate-100">
         {items.map((item) => (
-          <li key={item.id} className="flex items-center justify-between py-2 text-sm">
+          <li
+            key={item.id}
+            className="flex items-center justify-between gap-4 py-2.5 text-[15px]"
+          >
             <span className="text-slate-700">{item.label}</span>
-            <span className="font-semibold text-slate-900 tabular-nums">{item.count}</span>
+            <span className="text-base font-semibold text-slate-900 tabular-nums">
+              {item.count}
+            </span>
           </li>
         ))}
       </ul>

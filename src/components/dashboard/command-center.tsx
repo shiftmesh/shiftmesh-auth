@@ -17,16 +17,16 @@ import {
 
 export function CommandCenter() {
   return (
-    <div className="mx-auto flex max-w-[88rem] flex-col gap-6">
+    <div className="mx-auto flex max-w-[90rem] flex-col gap-8">
       <DashboardHeader />
-      <p className="text-xs text-slate-500">
+      <p className="text-sm text-slate-500">
         Staff work the exceptions. The system monitors the population. Prototype
         data is fictional and contains no real PHI.
       </p>
       <MetricGrid metrics={dashboardMetrics} />
       <ActionQueue items={dashboardActionQueue} />
       <AuthorizationPipeline stages={dashboardPipeline} />
-      <div className="grid gap-6 xl:grid-cols-2">
+      <div className="grid gap-8 2xl:grid-cols-2">
         <ExpirationTable items={dashboardExpirations} />
         <StatusOverview vobStatus={dashboardVobStatus} paStatus={dashboardPaStatus} />
       </div>

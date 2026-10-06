@@ -15,16 +15,16 @@ const RISK_LABEL: Record<ExpirationRisk, string> = {
 };
 
 const PRIORITY_CLASS: Record<ActionPriority, string> = {
-  critical: "border-red-200 bg-red-50 text-red-900",
-  urgent: "border-amber-200 bg-amber-50 text-amber-950",
-  high: "border-orange-200 bg-orange-50 text-orange-950",
+  critical: "border-red-300 bg-red-50 text-red-800",
+  urgent: "border-orange-300 bg-orange-50 text-orange-900",
+  high: "border-amber-300 bg-amber-50 text-amber-900",
   normal: "border-slate-200 bg-slate-50 text-slate-700",
 };
 
 const RISK_CLASS: Record<ExpirationRisk, string> = {
-  critical: "border-red-200 bg-red-50 text-red-900",
-  urgent: "border-amber-200 bg-amber-50 text-amber-950",
-  high: "border-orange-200 bg-orange-50 text-orange-950",
+  critical: "border-red-300 bg-red-50 text-red-800",
+  urgent: "border-orange-300 bg-orange-50 text-orange-900",
+  high: "border-amber-300 bg-amber-50 text-amber-900",
   upcoming: "border-slate-200 bg-slate-50 text-slate-700",
 };
 
@@ -44,13 +44,13 @@ export function StatusBadge({
   variant: ActionPriority | ExpirationRisk;
 }) {
   const className =
-    variant in PRIORITY_CLASS
-      ? PRIORITY_CLASS[variant as ActionPriority]
-      : RISK_CLASS[variant as ExpirationRisk];
+    variant === "upcoming"
+      ? RISK_CLASS.upcoming
+      : PRIORITY_CLASS[variant as ActionPriority];
 
   return (
     <span
-      className={`inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-medium ${className}`}
+      className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[13px] font-semibold ${className}`}
     >
       {label}
     </span>
