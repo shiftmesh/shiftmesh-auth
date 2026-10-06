@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { SectionCard } from "@/components/dashboard/section-card";
 import { StatusBadge, priorityLabel } from "@/components/dashboard/status-badge";
 import type { DashboardActionItem } from "@/types/dashboard";
@@ -66,8 +67,13 @@ export function ActionQueue({ items }: { items: DashboardActionItem[] }) {
                     variant={item.priority}
                   />
                 </td>
-                <td className="py-3.5 pr-3 align-middle font-semibold text-slate-900">
-                  {item.patientName}
+                <td className="py-3.5 pr-3 align-middle font-semibold">
+                  <Link
+                    href={`/patients/${item.patientId}`}
+                    className="text-[#0c2340] underline-offset-2 hover:underline"
+                  >
+                    {item.patientName}
+                  </Link>
                 </td>
                 <td className="py-3.5 pr-3 align-middle text-slate-700">
                   {item.program}

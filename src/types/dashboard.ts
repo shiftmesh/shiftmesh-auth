@@ -12,6 +12,7 @@ export type ActionPriority = "critical" | "urgent" | "high" | "normal";
 
 export type DashboardActionItem = {
   id: string;
+  patientId: string;
   priority: ActionPriority;
   patientName: string;
   program: string;
