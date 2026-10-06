@@ -1,8 +1,8 @@
 # ShiftMesh Auth database architecture
 
-Specification for a future Supabase/PostgreSQL backend. This document is the schema design only.
+Specification for a future Supabase/PostgreSQL backend. The approved schema lives in `supabase/migrations/`. This document is the design record for that schema.
 
-It does not create a Supabase project, SQL migrations, packages, environment secrets, or application wiring. Development data remains fictional. No real protected health information belongs in this repository or in future seed data.
+No Supabase project, package, environment secret, or application wiring is part of this work. Development data remains fictional. No real protected health information belongs in this repository or in future seed data.
 
 The prototype UI and mock types stay the product language. The database corrects the structural gaps found in inspection: single-tenant fixtures, human-readable codes used as primary keys, one VOB per patient, one authorization snapshot per patient, reauthorization described in copy but stored as a flag, display-string dates, and settings that do not persist.
 
@@ -18,7 +18,7 @@ The prototype UI and mock types stay the product language. The database corrects
 8. **Derived numbers stay derived.** Remaining units, remaining deductible, remaining out-of-pocket, overdue follow-up, expiration risk, and low-unit alerts are calculated. They are not editable columns.
 9. **Evidence and audit are append-oriented.** Verification evidence and audit events are inserted. Corrections add a new row. Audit payloads record operational field changes and omit clinical content, member identifiers, and free-text that may contain clinical detail.
 10. **The database records operations.** It stores checklist status, eligibility, payer decisions entered by staff, and utilization counts. It does not encode diagnosis, medical-necessity determination, approval probability, autonomous payer decisions, or autonomous appeal submission. `appeal_recommended_for_review` is a staff flag only.
-11. **Row Level Security is part of the design.** Supabase Auth identifies the person. `profiles.id` references `auth.users.id`. `organization_members` is the authority for tenant and role. Auth user metadata is not the authorization source. Scheduler reads go through least-privilege views that omit full member and group numbers. The service role is not a client credential and is out of scope for this specification.
+11. **Row Level Security is part of the design.** Supabase Auth identifies the person. `profiles.id` references `auth.users.id`. `organization_members` is the authority for tenant and role. Auth user metadata is not the authorization source. Scheduler reads go through least-privilege views that omit member identifiers and group numbers entirely. Browser access uses an authenticated user session. Table-owner and service-role sessions that bypass Row Level Security stay off the client.
 12. **Prototype settings that express rules become data.** Organization rules live in `organization_settings`. Notification rows and notification preferences are different tables.
 
 PostgreSQL 15+ `gen_random_uuid()` is the assumed UUID default. Supabase provides it without a separate extension.
@@ -825,6 +825,7 @@ A reauthorization is a new `prior_authorization_cases` row in the same organizat
 - `previous_authorization_case_id` stores the UUID of the earlier case.
 - The new row receives a new `id` and a new `case_code`.
 - The earlier row keeps its `case_code`, its decision rows, its `authorization_number`, its document items, and its utilization.
+- `previous_authorization_case_id` and `case_code` are immutable after insert. A later update cannot retarget the chain or rename the historical case.
 - The new row starts with its own document items, a current decision of `kind = none`, and `used_units = 0`.
 - The earlier row may move to `queue_status = reauthorization_needed` or `expired`. That status change does not rewrite the decision.
 - The chain is read by following `previous_authorization_case_id`. The link is a case UUID, not an authorization number and not a patient name.
@@ -833,7 +834,11 @@ A reauthorization is a new `prior_authorization_cases` row in the same organizat
 
 The prototype’s `PaReauthorization` object (`needed`, `reason`, `historicalAuthorizationNumber`) becomes this link plus the previous case’s current decision. The payer authorization number remains on `pa_decisions.authorization_number` of the historical case. The button labeled “Begin reauthorization review” is visual only today; a future write creates the new row.
 
-Coverage history uses the same pattern. Ending a policy sets `termination_on`, `superseded_at`, and `superseded_by_coverage_id`. VOB history is the set of `vob_cases` for a patient and coverage, ordered by `opened_at`. Evidence history is the set of `vob_verification_evidence` rows, with `supersedes_evidence_id` marking corrections.
+Coverage history uses the same pattern. Ending a policy sets `termination_on`, `superseded_at`, and `superseded_by_coverage_id` on the current row. Payer, member identifier, group number, and patient stay fixed on every coverage row. Once `superseded_at` is set, that coverage row accepts no further updates, so eligibility and the supersession pointer cannot be rewritten. A current row may still update eligibility, plan text, rank, and dates.
+
+VOB history is the set of `vob_cases` for a patient and coverage, ordered by `opened_at`. `vob_code`, patient, and coverage on a VOB case stay fixed after insert. Evidence history is the set of `vob_verification_evidence` rows. A correction is a new evidence row with `supersedes_evidence_id`. Authenticated clients have select and insert on evidence, and the append-only trigger rejects update and delete even for the table owner.
+
+`patient_code` is immutable after insert.
 
 Patient activity in the profile is a filtered read of `audit_events` for that patient and the child records the member is allowed to see. It is not a second history table.
 
@@ -847,12 +852,41 @@ Every tenant table includes `organization_id`. Policies follow one shape: the ro
 
 | Role | Intended access inside the member’s organizations |
 | --- | --- |
-| Scheduler | Select least-privilege views only. No select on base `insurance_coverages` rows, which contain full `member_id` and `group_number`. No inserts or updates on patients, coverages, VOB, authorization, decisions, utilization, settings, membership, or evidence |
-| VOB/PA Specialist | Select and update operational tables, including full coverage identifiers. Insert and update patients, coverages, VOB cases, checklist items, evidence, authorization cases, document items, decisions, utilization, and action items. Insert notifications addressed to members of the same organization. No changes to membership, roles, or organization settings |
-| Manager | Specialist access, plus update of action-item owner and priority. Select across operational queues. No changes to membership or organization settings |
-| Administrator | Manager access, plus insert and update of members, roles, and organization settings |
+| Scheduler | Select least-privilege views only. No select on base `insurance_coverages` rows. No inserts or updates on patients, coverages, VOB, authorization, decisions, utilization, settings, membership, or evidence |
+| VOB/PA Specialist | Select and update operational tables, including full coverage identifiers. Insert and update patients, coverages, VOB cases, checklist items, evidence, authorization cases, document items, and utilization. Insert decisions. Update action items, including owner and priority. Insert notifications addressed to members of the same organization. No changes to membership, roles, organization settings, or recorded decision facts |
+| Manager | The same operational access as a specialist, including action-item owner and priority, plus broader queue oversight. No changes to membership or organization settings |
+| Administrator | Manager access, plus insert and update of members, roles, and organization settings. Administrators still cannot update or delete audit events, verification evidence, or recorded decision facts |
 
-`audit_events` accepts inserts from active members and selects for active members of that organization. It does not accept updates or deletes from any application role. Administrators are included in that restriction.
+#### Organization provisioning
+
+An authenticated client cannot insert into `organizations`. There is no insert policy and no insert grant for `authenticated`. There is no public or security-definer RPC that creates an organization.
+
+Initial provisioning is a trusted administrative process, run later by a database role that is allowed to insert the tenant root. That role is the table owner, or a reviewed server role granted insert on `organizations` and execute on `app_private.bootstrap_organization()`. It is never the browser `authenticated` role, and it is never a client-held service-role key.
+
+The trusted process does two explicit writes:
+
+1. Insert the `organizations` row. The existing bootstrap trigger creates `organization_settings` and `organization_counters`. It does not create a membership, even when the session has a user id.
+2. Insert the first `organization_members` row with `role = administrator` and `status = active` for an existing `profiles` row.
+
+Later administrators of that organization can insert additional members through the normal membership policy. They still cannot create another organization from the client.
+
+#### Table owner, Row Level Security, and service role
+
+Row Level Security is enabled on every public table and is not forced. The table owner bypasses policies. That bypass is what lets the narrowly scoped security-definer helpers read and write rows the caller cannot touch directly: code allocation, organization bootstrap, decision supersession, authorization initialization, and the scheduler views.
+
+Those helpers are not a client API. `app_private` is revoked from `public`. `allocate_human_code` and `bootstrap_organization` are not granted to `authenticated`.
+
+Rules for any later runtime:
+
+- A table owner, a role with `BYPASSRLS`, and a Supabase service role bypass Row Level Security. Those sessions must never be exposed to browser or other client code.
+- Browser application access uses an authenticated user session. Authorization continues to come from `organization_members`.
+- If a service-role credential is introduced later, it stays on the server. This repository does not add that credential, and the RLS migration revokes service-role table grants when that role exists.
+
+`audit_events` accepts inserts from active members and selects for active members of that organization. Authenticated clients have no update or delete grant. The append-only trigger rejects both operations for every role, including the table owner. Administrators are included in that restriction.
+
+#### Action item ownership
+
+VOB/PA Specialists can update action items in their organization, including `owner_member_id` and `priority`. This is an intentional Phase 2 permission so the specialist coordinating a case can assign the next owner and urgency. The policy is row-level, matching the other operational tables: a specialist update may also change the remaining action-item columns. Administrators and managers keep that same operational update, and administrators additionally manage membership, roles, and organization settings.
 
 `notification_preferences` are readable and writable by the member who owns them, and readable by administrators of that organization. Preference rows are not notification rows. Creating a preference does not create a notification, and marking a notification read does not change preferences.
 
@@ -860,16 +894,16 @@ Every tenant table includes `organization_id`. Policies follow one shape: the ro
 
 Scheduler access is minimum-necessary. The base table policies for `insurance_coverages` allow select only when `current_app_role(organization_id)` is `administrator`, `manager`, or `vob_pa_specialist`. There is no scheduler select policy on that table.
 
-Scheduler reads use security-definer views. Each view checks that `auth.uid()` has an active membership in the row’s organization and that the membership role is `scheduler`. The view owner may read `insurance_coverages.member_id` and `group_number` inside the view body. The granted result set does not include those columns. Administrators, managers, and specialists read the base table with their own policies. They do not need these views.
+Scheduler reads use security-barrier views with `security_invoker = false`. Each view inner-joins `organization_members` on the row’s `organization_id`, `profile_id = auth.uid()`, `status = active`, and `role = scheduler`. A scheduler in organization A therefore receives no rows from organization B. A specialist, manager, or administrator receives no rows from these views. The view bodies do not reference `member_id`, `group_number`, authorization numbers, payer reference numbers, confirmation numbers, verification evidence, or free-text notes. Administrators, managers, and specialists read the base tables with their own policies.
 
-| View | Exposes | Withholds |
-| --- | --- | --- |
-| `scheduler_coverage_summary` | Patient code and display name, payer name, plan type, `coverage_rank`, `eligibility_status`, effective and termination dates, `member_id_masked`, `group_number_masked` | Full `member_id`, full `group_number` |
-| `scheduler_authorization_summary` | Case code, service, queue status, eligibility of the linked coverage, current decision kind, expiration date, remaining units from the utilization view | Authorization number, payer reference, confirmation number, follow-up notes |
+| View | Exposes |
+| --- | --- |
+| `scheduler_coverage_summary` | Organization id, coverage id, patient id, patient code, display name, program, payer name, plan type, coverage rank, eligibility status, effective date, termination date |
+| `scheduler_authorization_summary` | Organization id, case id, case code, patient id, patient code, display name, program, payer name, plan type, coverage rank, coverage eligibility, linked VOB eligibility, service, queue status, current decision kind, authorization effective and expiration dates, authorized units, used units, remaining units |
 
-`member_id_masked` and `group_number_masked` keep the last four characters and replace the rest with a bullet mask. When a value is missing, the masked column is null. Values of four characters or fewer are fully masked, because the last four characters would be the whole identifier. The result set omits the raw identifier columns. VOB benefit amounts and evidence notes stay off these views. Scheduler sees coverage and authorization status, not the verification file.
+The result is scheduling status and payer display text. VOB benefit amounts and evidence stay off these views.
 
-Because these views are the only scheduler grant, a client using the scheduler membership cannot clear a block, edit eligibility, or read a full member id by selecting the base table.
+Because these views are the only scheduler grant on coverage and authorization data, a scheduler session cannot clear a block, edit eligibility, or read member and group identifiers from `insurance_coverages`.
 
 Anon key access, once the client exists, is the `authenticated` role under these policies. A service-role key bypasses Row Level Security and stays off the client, out of `NEXT_PUBLIC_*` variables, and out of the repository.
 
@@ -907,7 +941,9 @@ The view payload is organization, actor, `view`, entity type, entity id, and `oc
 
 Those values stay on the operational row, which is itself tenant-scoped. The audit row proves who changed which record and which operational state moved. It is not a second copy of the chart.
 
-Evidence remains independently auditable because each verification insert is both a `vob_verification_evidence` row and an `audit_events` row whose metadata records `method` and `verified_at`, not `source_notes`.
+Evidence remains independently auditable because each verification insert is both a `vob_verification_evidence` row and, when the application writes it, an `audit_events` row whose metadata records `method` and `verified_at`, not `source_notes`.
+
+Authenticated clients cannot update or delete `vob_verification_evidence`. Recorded `pa_decisions` facts are insert-only for those clients. Inserting a newer decision is the revision path: the insert trigger marks the previous current row superseded, and a direct update of facts or of the supersession pointer is rejected. Application audit inserts are still a later task. The database already prevents ordinary authenticated clients from erasing or rewriting the audit, evidence, decision, superseded-coverage, and reauthorization records that do exist.
 
 ## 13. How existing mock types map
 
@@ -949,7 +985,7 @@ Route parameters that today are `SM-1001` or `PA-1002` can keep accepting the hu
 
 ## 14. Proposed migration order
 
-SQL files are not part of this task. When implementation is approved, create them in this order:
+The implemented files under `supabase/migrations/` follow this order, with `20261006211100_security_hardening.sql` after the Row Level Security migration:
 
 1. Enums listed in section 8.
 2. `organizations`.
@@ -1001,13 +1037,16 @@ Seed data, if added later, uses fictional `DEMO-` member identifiers and may kee
 - Remaining deductible and remaining out-of-pocket are calculated the same way and are not stored.
 - Notification preferences and notification rows are different tables.
 - Audit metadata records operational state changes and excludes direct identifiers and free-text clinical or payer narrative. Production view audit covers Patient, Insurance Coverage, VOB, and Prior Authorization. Application view logging is not implemented yet.
-- Scheduler reads masked coverage summaries and authorization status views. Full `member_id` and `group_number` stay on the base table for Administrator, Manager, and VOB/PA Specialist.
+- Scheduler reads operational coverage and authorization summaries. Those views omit member identifiers, group numbers, and any masked fragment of them. Full `member_id` and `group_number` stay on the base table for Administrator, Manager, and VOB/PA Specialist.
+- Organization creation is a trusted administrative insert. Authenticated clients cannot insert `organizations`.
+- VOB/PA Specialists may update action-item owner and priority. Administrators and managers keep broader oversight.
+- Superseded coverage rows, human codes, reauthorization links, decision facts, audit events, and verification evidence cannot be rewritten by ordinary authenticated clients.
 - Later fictional seeds may reuse `SM-10xx` and `PA-10xx`. Counters then start one past the highest seeded suffix.
 - Supabase Auth is the identity provider. `profiles.id` references `auth.users.id`. Role is stored on `organization_members`.
 
 ## Resolved decisions
 
-1. **Scheduler identifiers.** Scheduler has no policy that selects full `member_id` or `group_number`. Scheduling views expose coverage and authorization status, plus a last-four mask when a masked value is useful.
+1. **Scheduler identifiers.** Scheduler has no policy that selects `member_id` or `group_number`. Scheduling views expose patient, payer display, coverage status, authorization status, service, validity dates, and operational scheduling status. They include no member identifier, group number, or masked fragment of either.
 2. **View audit.** The audit model records `view` for `patients`, `insurance_coverages`, `vob_cases`, and `prior_authorization_cases`. Screen logging is deferred.
 3. **Multiple active coverages.** Allowed. Primary and secondary are `coverage_rank` 1 and 2. Further ranks are allowed. The schema does not enforce a single active coverage.
 4. **Demo seeds.** Fictional `SM-10xx` and `PA-10xx` codes may be inserted as themselves. `organization_counters.next_value` is then set above the highest seeded code in that series.

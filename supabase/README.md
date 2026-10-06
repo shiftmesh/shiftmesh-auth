@@ -32,6 +32,7 @@ A maintainer can also apply the files in filename order with `psql` against an e
 9. `20261006210800_views.sql` — derived balances and scheduler summaries
 10. `20261006210900_progression_guards.sql` — cross-table progression and history guards
 11. `20261006211000_rls.sql` — row level security and grants
+12. `20261006211100_security_hardening.sql` — organization provisioning, scheduler views, and history locks
 
 The source of truth for the shape of these objects is `docs/database-architecture.md`.
 
@@ -42,11 +43,26 @@ The source of truth for the shape of these objects is `docs/database-architectur
 - Inactive eligibility blocks authorization progression in `app_private.enforce_authorization_progression()`. That function reads the linked coverage and linked VOB. It does not read `workflow_block_reason`.
 - `unknown` stays `unknown` until a person stores `yes` or `no` with a member and a timestamp. Progression to submission is rejected while the requirement is still `unknown`. No function changes it to `no`.
 - `unable_to_verify` is a separate enum value. Progression while that status is present requires a completed human review. It is not treated as `inactive`.
-- Scheduler has no select policy on `insurance_coverages`. Scheduling reads `scheduler_coverage_summary` and `scheduler_authorization_summary`, which return a mask instead of the full member or group number.
-- `audit_events` and `vob_verification_evidence` reject update and delete. Audit metadata drops direct identifiers and free-text narrative keys on insert.
+- Scheduler has no select policy on `insurance_coverages`. Scheduling reads `scheduler_coverage_summary` and `scheduler_authorization_summary`. Those views return patient, payer display, eligibility, authorization status, service, validity dates, and scheduling status. They do not return `member_id`, `group_number`, a mask of either, authorization numbers, confirmation numbers, payer references, evidence, or notes. Each view keeps rows inside organizations where `auth.uid()` is an active scheduler.
+- `audit_events` and `vob_verification_evidence` reject update and delete, including for the table owner. Audit metadata drops direct identifiers and free-text narrative keys on insert.
+- Recorded `pa_decisions` facts are insert-only for `authenticated`. A new insert supersedes the current decision. A direct update of facts or supersession pointers is rejected.
+- Coverage identity columns are immutable. A superseded coverage row cannot be updated. `patient_code`, `vob_code`, `case_code`, and `previous_authorization_case_id` stay fixed after insert.
+- VOB/PA Specialists can update action-item ownership and priority. That row-level operational update is an intentional Phase 2 permission. Administrators and managers keep broader oversight, including membership and settings for administrators.
 - Remaining units, remaining deductible, and remaining out-of-pocket amounts are views.
 
-Private functions live in `app_private`, which is not an API schema. `allocate_human_code` is not granted to `authenticated`; insert triggers call it after checking operational membership.
+## Organization provisioning
+
+`authenticated` cannot insert `organizations`. There is no client RPC that creates one.
+
+A later trusted operator, using the table owner or a reviewed server role, inserts the organization. `bootstrap_organization` then creates settings and counters only. The same trusted process inserts the first `organization_members` administrator for an existing profile. Browser sessions stay on `authenticated` and do not receive that insert privilege.
+
+## Row Level Security and privileged roles
+
+Row Level Security is enabled and not forced, so the table owner can run the security-definer helpers. That bypass must never be exposed to browser or other client code. Application access uses authenticated user sessions, and authorization stays on `organization_members`.
+
+`service_role`, when that role exists, has its table grants revoked. Do not put a service-role key in the client. If a server credential is introduced later, it stays server-side and needs its own reviewed grant. This directory does not add one.
+
+Private functions live in `app_private`, which is not an API schema. `allocate_human_code`, `bootstrap_organization`, and the removed identifier mask are not granted to `authenticated`. Insert triggers call the code allocator after checking operational membership.
 
 ## Deferred
 
@@ -57,4 +73,4 @@ Private functions live in `app_private`, which is not an API schema. `allocate_h
 - Email, SMS, document storage, payer integrations, and clinical decision support
 - Hard delete and retention jobs
 
-`service_role`, when that role exists, has its table grants revoked by the RLS migration. Do not put a service-role key in the client. Server access, if added later, needs its own reviewed grant.
+Server access, if added later, needs its own reviewed grant. Do not add a service-role key to the client or to this directory.
