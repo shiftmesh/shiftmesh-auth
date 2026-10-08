@@ -37,6 +37,10 @@ yarn-error.log*
 # vercel
 .vercel
 
+# Supabase CLI local state. Never commit link metadata or temporary credentials.
+supabase/.temp/
+supabase/.branches/
+
 # typescript
 *.tsbuildinfo
 next-env.d.ts

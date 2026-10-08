@@ -2,7 +2,14 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { signOut } from "@/lib/auth/actions";
 import { APP_NAME, APP_SUBTITLE, NAV_ITEMS } from "@/lib/constants";
+
+type SidebarProps = {
+  displayName: string;
+  roleLabel: string;
+  organizationName: string;
+};
 
 function isActivePath(href: string, pathname: string) {
   if (href === "/") {
@@ -11,7 +18,11 @@ function isActivePath(href: string, pathname: string) {
   return pathname === href || pathname.startsWith(`${href}/`);
 }
 
-export function Sidebar() {
+export function Sidebar({
+  displayName,
+  roleLabel,
+  organizationName,
+}: SidebarProps) {
   const pathname = usePathname();
 
   return (
@@ -42,7 +53,22 @@ export function Sidebar() {
           );
         })}
       </nav>
-      <p className="border-t border-white/10 px-4 py-3 text-[11px] text-slate-400">
+      <div className="border-t border-white/10 px-4 py-4">
+        <p className="truncate text-sm font-medium text-white">{displayName}</p>
+        <p className="mt-0.5 text-xs text-slate-300">{roleLabel}</p>
+        <p className="mt-0.5 truncate text-[11px] text-slate-400">
+          {organizationName}
+        </p>
+        <form action={signOut} className="mt-3">
+          <button
+            type="submit"
+            className="text-xs font-medium text-slate-200 underline-offset-2 hover:text-white hover:underline"
+          >
+            Sign out
+          </button>
+        </form>
+      </div>
+      <p className="px-4 pb-3 text-[11px] text-slate-400">
         Fictional demo data · No real PHI
       </p>
     </aside>
