@@ -11,7 +11,7 @@ export function PatientsHeader({ query }: PatientsHeaderProps) {
             Patients
           </h1>
           <p className="mt-2 max-w-2xl text-[15px] leading-6 text-slate-600">
-            Monitor patient insurance, VOB, and authorization status.
+            Review the patient roster for this organization.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-3">
@@ -42,12 +42,11 @@ export function PatientsHeader({ query }: PatientsHeaderProps) {
           name="q"
           type="search"
           defaultValue={query}
-          placeholder="Search by name, ID, program, or payer"
+          placeholder="Search by name, patient code, or program"
           className="mt-2 w-full rounded-lg border border-slate-300 bg-white px-3 py-3 text-base text-slate-900 outline-none placeholder:text-slate-400 focus:border-slate-500 focus:ring-2 focus:ring-slate-200"
         />
         <p className="mt-2 text-xs text-slate-500">
-          Search is ready for a 1,000+ patient roster. Results currently use fictional
-          demo records only.
+          Search matches name, patient code, and program in this organization.
         </p>
       </form>
     </header>
