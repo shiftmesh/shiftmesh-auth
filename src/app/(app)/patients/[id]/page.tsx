@@ -1,35 +1,53 @@
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { PatientProfileHeader } from "@/components/patients/patient-profile-header";
-import { ProfileTabContent } from "@/components/patients/profile-tab-content";
-import { ProfileTabs } from "@/components/patients/profile-tabs";
-import { getPatientById, parseProfileTab, patients } from "@/data/patients";
+import { PatientRecordPanel } from "@/components/patients/patient-record-panel";
+import { PatientStatusPanel } from "@/components/patients/patient-status-panel";
+import { getOrganizationPatientByCode } from "@/lib/patients/read";
 
-export function generateStaticParams() {
-  return patients.map((patient) => ({ id: patient.id }));
-}
+export const dynamic = "force-dynamic";
 
 export default async function PatientProfilePage({
   params,
-  searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ tab?: string }>;
 }) {
   const { id } = await params;
-  const { tab } = await searchParams;
-  const patient = getPatientById(id);
+  const result = await getOrganizationPatientByCode(id);
 
-  if (!patient) {
+  if (result.status === "unauthenticated") {
+    redirect("/login");
+  }
+
+  if (result.status === "not-found") {
     notFound();
   }
 
-  const activeTab = parseProfileTab(tab);
+  if (result.status === "restricted") {
+    return (
+      <div className="mx-auto flex max-w-[90rem] flex-col gap-6">
+        <PatientStatusPanel title="Patient records are limited to operational roles">
+          Scheduler membership does not include patient profiles. An administrator,
+          manager, or VOB/PA specialist in this organization can open this record.
+        </PatientStatusPanel>
+      </div>
+    );
+  }
+
+  if (result.status === "error" || result.status === "no-membership") {
+    return (
+      <div className="mx-auto flex max-w-[90rem] flex-col gap-6">
+        <PatientStatusPanel title="This patient record could not be loaded">
+          The organization record is temporarily unavailable. Refresh the page and try
+          again.
+        </PatientStatusPanel>
+      </div>
+    );
+  }
 
   return (
     <div className="mx-auto flex max-w-[90rem] flex-col gap-6">
-      <PatientProfileHeader patient={patient} />
-      <ProfileTabs patientId={patient.id} activeTab={activeTab} />
-      <ProfileTabContent patient={patient} tab={activeTab} />
+      <PatientProfileHeader patient={result.patient} />
+      <PatientRecordPanel patient={result.patient} />
     </div>
   );
 }

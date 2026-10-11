@@ -1,12 +1,8 @@
 import Link from "next/link";
-import {
-  OperationalBadge,
-  authorizationBadgeTone,
-  vobBadgeTone,
-} from "@/components/patients/operational-badge";
-import type { OperationalPatient } from "@/types/patient";
+import { formatPatientTimestamp } from "@/lib/patients/format";
+import type { OrganizationPatient } from "@/lib/patients/types";
 
-export function PatientProfileHeader({ patient }: { patient: OperationalPatient }) {
+export function PatientProfileHeader({ patient }: { patient: OrganizationPatient }) {
   return (
     <header className="border-b border-slate-200 pb-5">
       <p className="mb-3">
@@ -17,53 +13,30 @@ export function PatientProfileHeader({ patient }: { patient: OperationalPatient 
           Back to Patients
         </Link>
       </p>
-      <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-        <div>
-          <h1 className="text-3xl leading-tight font-semibold tracking-tight text-slate-900">
-            {patient.displayName}
-          </h1>
-          <dl className="mt-3 flex flex-wrap gap-x-6 gap-y-2 text-[15px]">
-            <div>
-              <dt className="text-xs tracking-wide text-slate-500 uppercase">ID</dt>
-              <dd className="font-medium text-slate-900">{patient.id}</dd>
-            </div>
-            <div>
-              <dt className="text-xs tracking-wide text-slate-500 uppercase">Program</dt>
-              <dd className="font-medium text-slate-900">{patient.program}</dd>
-            </div>
-            <div>
-              <dt className="text-xs tracking-wide text-slate-500 uppercase">Payer</dt>
-              <dd className="font-medium text-slate-900">
-                {patient.insurance.primaryPayer}
-              </dd>
-            </div>
-          </dl>
-        </div>
-        <dl className="flex flex-wrap gap-3">
-          <div className="rounded-lg border border-slate-200 bg-white px-3 py-2">
-            <dt className="text-xs tracking-wide text-slate-500 uppercase">VOB Status</dt>
-            <dd className="mt-1">
-              <OperationalBadge
-                label={patient.vobStatus}
-                tone={vobBadgeTone(patient.vobStatus)}
-              />
-            </dd>
+      <div>
+        <h1 className="text-3xl leading-tight font-semibold tracking-tight text-slate-900">
+          {patient.displayName}
+        </h1>
+        <dl className="mt-3 flex flex-wrap gap-x-6 gap-y-2 text-[15px]">
+          <div>
+            <dt className="text-xs tracking-wide text-slate-500 uppercase">ID</dt>
+            <dd className="font-medium text-slate-900">{patient.patientCode}</dd>
           </div>
-          <div className="rounded-lg border border-slate-200 bg-white px-3 py-2">
-            <dt className="text-xs tracking-wide text-slate-500 uppercase">
-              Authorization Status
-            </dt>
-            <dd className="mt-1">
-              <OperationalBadge
-                label={patient.authorizationStatus}
-                tone={authorizationBadgeTone(patient.authorizationStatus)}
-              />
+          <div>
+            <dt className="text-xs tracking-wide text-slate-500 uppercase">Program</dt>
+            <dd className="font-medium text-slate-900">{patient.program}</dd>
+          </div>
+          <div>
+            <dt className="text-xs tracking-wide text-slate-500 uppercase">Last updated</dt>
+            <dd className="font-medium text-slate-900">
+              {formatPatientTimestamp(patient.updatedAt)}
             </dd>
           </div>
         </dl>
       </div>
       <p className="mt-3 text-xs text-slate-500">
-        Fictional development data — not real patient information.
+        Organization patient record. Fictional development data only — not real patient
+        information.
       </p>
     </header>
   );
