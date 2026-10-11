@@ -1,6 +1,7 @@
 /**
  * Patient fields stored on public.patients.
- * Insurance, VOB, authorization, documents, and activity live on other tables.
+ * Current insurance coverage is read from public.insurance_coverages.
+ * VOB, authorization, documents, and activity live on other tables.
  */
 
 export type OrganizationPatient = {
