@@ -23,10 +23,10 @@ export function PatientRecordPanel({ patient }: { patient: OrganizationPatient }
           />
         </div>
       </section>
-      <PatientStatusPanel title="Insurance and authorization details are not on this record">
-        Verification of benefits, authorization, documents, and activity stay unavailable
-        until those tables are connected. This profile shows the patient code, name,
-        program, and timestamps only.
+      <PatientStatusPanel title="Verification and authorization details are not on this record">
+        Verification of benefits, prior authorization, documents, and activity stay
+        unavailable until those tables are connected. Current insurance policies are in
+        the coverage panel.
       </PatientStatusPanel>
     </div>
   );
