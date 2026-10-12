@@ -203,42 +203,17 @@ export function partitionCurrentCoverages(
   return { primary, secondary };
 }
 
-type CoverageFilter = {
-  eq: (column: string, value: string) => CoverageFilter;
-  is: (column: string, value: null) => CoverageFilter;
-  in: (column: string, values: readonly number[]) => CoverageFilter;
-  order: (
-    column: string,
-    options: { ascending: boolean },
-  ) => PromiseLike<{ data: unknown; error: { message: string } | null }>;
-};
-
-type CoverageQuery = {
-  select: (columns: string) => CoverageFilter;
-};
-
-export type CoverageReaderClient = {
-  from: (table: string) => CoverageQuery;
-};
-
 /**
- * Read current rank 1 and rank 2 rows for one patient in one organization.
- * Callers supply the signed-in organization. This function does not write.
+ * Turn a coverage query result into primary and secondary policies.
+ * Any PostgREST error, non-array payload, or row outside the coverage contract
+ * becomes an error. This function does not query or write.
  */
-export async function readCurrentCoverages(
-  supabase: CoverageReaderClient,
+export function interpretCoverageRows(
+  data: unknown,
+  error: unknown,
   organizationId: string,
   patientId: string,
-): Promise<Extract<PatientCoverageResult, { status: "ok" | "error" }>> {
-  const { data, error } = await supabase
-    .from("insurance_coverages")
-    .select(CURRENT_COVERAGE_COLUMNS)
-    .eq("organization_id", organizationId)
-    .eq("patient_id", patientId)
-    .is("superseded_at", null)
-    .in("coverage_rank", [1, 2])
-    .order("coverage_rank", { ascending: true });
-
+): Extract<PatientCoverageResult, { status: "ok" | "error" }> {
   if (error || !Array.isArray(data)) {
     return { status: "error" };
   }

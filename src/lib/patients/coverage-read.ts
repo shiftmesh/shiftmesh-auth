@@ -1,7 +1,7 @@
 import { getOperatorContext } from "@/lib/auth/membership";
 import {
-  readCurrentCoverages,
-  type CoverageReaderClient,
+  CURRENT_COVERAGE_COLUMNS,
+  interpretCoverageRows,
   type PatientCoverageResult,
 } from "@/lib/patients/coverage";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
@@ -35,11 +35,15 @@ export async function listCurrentPatientCoverages(
     return { status: "error" };
   }
 
-  // The PostgREST builder's generics are too deep to assign to CoverageReaderClient.
-  // readCurrentCoverages still owns the table, columns, and filters.
-  return readCurrentCoverages(
-    supabase as unknown as CoverageReaderClient,
-    lookup.operator.organizationId,
-    patientId,
-  );
+  const organizationId = lookup.operator.organizationId;
+  const { data, error } = await supabase
+    .from("insurance_coverages")
+    .select(CURRENT_COVERAGE_COLUMNS)
+    .eq("organization_id", organizationId)
+    .eq("patient_id", patientId)
+    .is("superseded_at", null)
+    .in("coverage_rank", [1, 2])
+    .order("coverage_rank", { ascending: true });
+
+  return interpretCoverageRows(data, error, organizationId, patientId);
 }

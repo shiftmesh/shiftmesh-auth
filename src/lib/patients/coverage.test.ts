@@ -9,10 +9,9 @@ import {
   formatCoverageDate,
   formatEligibilityStatus,
   isCalendarDate,
+  interpretCoverageRows,
   mapCoverageRow,
   partitionCurrentCoverages,
-  readCurrentCoverages,
-  type CoverageReaderClient,
   type PatientCoverage,
 } from "./coverage.ts";
 
@@ -132,54 +131,25 @@ describe("partitionCurrentCoverages", () => {
   });
 });
 
-describe("readCurrentCoverages", () => {
-  function recordingClient(data: unknown, error: { message: string } | null = null) {
-    const calls: { method: string; args: unknown[] }[] = [];
-    const query = {
-      select(columns: string) {
-        calls.push({ method: "select", args: [columns] });
-        return query;
-      },
-      eq(column: string, value: string) {
-        calls.push({ method: "eq", args: [column, value] });
-        return query;
-      },
-      is(column: string, value: null) {
-        calls.push({ method: "is", args: [column, value] });
-        return query;
-      },
-      in(column: string, values: readonly number[]) {
-        calls.push({ method: "in", args: [column, values] });
-        return query;
-      },
-      order(column: string, options: { ascending: boolean }) {
-        calls.push({ method: "order", args: [column, options] });
-        return Promise.resolve({ data, error });
-      },
-    };
-    const client: CoverageReaderClient = {
-      from(table: string) {
-        calls.push({ method: "from", args: [table] });
-        return query;
-      },
-    };
-    return { client, calls };
-  }
+describe("interpretCoverageRows", () => {
+  it("keeps primary and secondary policies and drops identifier attributes", () => {
+    const result = interpretCoverageRows(
+      [
+        row({ id: "primary", coverage_rank: 1 }),
+        row({
+          id: "secondary",
+          coverage_rank: 2,
+          payer_name: "Fictional Secondary",
+          eligibility_status: "pending",
+          plan_type: null,
+          termination_on: null,
+        }),
+      ],
+      null,
+      ORGANIZATION_ID,
+      PATIENT_ID,
+    );
 
-  it("queries current primary and secondary rows for the signed-in organization", async () => {
-    const { client, calls } = recordingClient([
-      row({ id: "primary", coverage_rank: 1 }),
-      row({
-        id: "secondary",
-        coverage_rank: 2,
-        payer_name: "Fictional Secondary",
-        eligibility_status: "pending",
-        plan_type: null,
-        termination_on: null,
-      }),
-    ]);
-
-    const result = await readCurrentCoverages(client, ORGANIZATION_ID, PATIENT_ID);
     assert.equal(result.status, "ok");
     if (result.status !== "ok") {
       return;
@@ -190,32 +160,31 @@ describe("readCurrentCoverages", () => {
     assert.equal(result.secondary?.eligibilityStatus, "pending");
     assert.equal(result.secondary?.planType, null);
     assert.equal(result.secondary?.terminationOn, null);
-
-    assert.deepEqual(
-      calls.map((call) => call.method),
-      ["from", "select", "eq", "eq", "is", "in", "order"],
-    );
-    assert.deepEqual(calls[0]?.args, ["insurance_coverages"]);
-    assert.deepEqual(calls[1]?.args, [CURRENT_COVERAGE_COLUMNS]);
-    assert.deepEqual(calls[2]?.args, ["organization_id", ORGANIZATION_ID]);
-    assert.deepEqual(calls[3]?.args, ["patient_id", PATIENT_ID]);
-    assert.deepEqual(calls[4]?.args, ["superseded_at", null]);
-    assert.deepEqual(calls[5]?.args, ["coverage_rank", [1, 2]]);
     const serialized = JSON.stringify(result);
     assert.equal(serialized.includes("SHOULD-NOT-COPY"), false);
     assert.equal(serialized.includes("GROUP-SECRET"), false);
   });
 
-  it("returns an empty pair when the patient has no current policies", async () => {
-    const { client } = recordingClient([]);
-    const result = await readCurrentCoverages(client, ORGANIZATION_ID, PATIENT_ID);
-    assert.deepEqual(result, { status: "ok", primary: null, secondary: null });
+  it("returns an empty pair when the patient has no current policies", () => {
+    assert.deepEqual(interpretCoverageRows([], null, ORGANIZATION_ID, PATIENT_ID), {
+      status: "ok",
+      primary: null,
+      secondary: null,
+    });
   });
 
-  it("returns an error when a row fails the coverage contract", async () => {
-    const { client } = recordingClient([row({ coverage_rank: 3 })]);
-    const result = await readCurrentCoverages(client, ORGANIZATION_ID, PATIENT_ID);
-    assert.deepEqual(result, { status: "error" });
+  it("returns an error for a query failure or a row outside the contract", () => {
+    assert.deepEqual(
+      interpretCoverageRows([], { message: "permission denied" }, ORGANIZATION_ID, PATIENT_ID),
+      { status: "error" },
+    );
+    assert.deepEqual(interpretCoverageRows(null, null, ORGANIZATION_ID, PATIENT_ID), {
+      status: "error",
+    });
+    assert.deepEqual(
+      interpretCoverageRows([row({ coverage_rank: 3 })], null, ORGANIZATION_ID, PATIENT_ID),
+      { status: "error" },
+    );
   });
 });
 
