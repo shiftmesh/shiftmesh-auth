@@ -1,0 +1,260 @@
+import { getOperatorContext } from "@/lib/auth/membership";
+import { CURRENT_COVERAGE_COLUMNS } from "@/lib/patients/coverage";
+import { createServerSupabaseClient } from "@/lib/supabase/server";
+import {
+  VOB_BALANCE_COLUMNS,
+  VOB_CASE_COLUMNS,
+  VOB_CHECKLIST_COLUMNS,
+  VOB_EVIDENCE_COLUMNS,
+  VOB_LIST_LIMIT,
+  VOB_PATIENT_COLUMNS,
+  canonicalVobCode,
+  interpretVobQueueRows,
+  interpretVobWorkspace,
+  mapVobCaseRow,
+  type VobQueueListResult,
+  type VobWorkspaceResult,
+} from "@/lib/vob/model";
+
+/**
+ * Server-only Verification of Benefits reads for the signed-in organization.
+ * Uses the cookie session and publishable key. No service-role client and no writes.
+ * Selects omit insurance member_id, group_number, and evidence source_notes.
+ */
+
+const MEMBER_COLUMNS = "id, organization_id, profiles ( display_name )";
+
+type Access =
+  | { status: "ok"; organizationId: string }
+  | { status: "restricted" }
+  | { status: "error" }
+  | { status: "unauthenticated" }
+  | { status: "no-membership" };
+
+function textIds(rows: unknown, key: string) {
+  if (!Array.isArray(rows)) {
+    return [];
+  }
+  const ids = new Set<string>();
+  for (const row of rows) {
+    if (!row || typeof row !== "object" || Array.isArray(row)) {
+      continue;
+    }
+    const value = (row as Record<string, unknown>)[key];
+    if (typeof value === "string" && value.length > 0) {
+      ids.add(value);
+    }
+  }
+  return [...ids];
+}
+
+async function resolveVobAccess(): Promise<Access> {
+  const lookup = await getOperatorContext();
+  if (lookup.status !== "ok") {
+    return { status: lookup.status };
+  }
+  if (lookup.operator.role === "scheduler") {
+    return { status: "restricted" };
+  }
+  return { status: "ok", organizationId: lookup.operator.organizationId };
+}
+
+async function openVobClient() {
+  try {
+    return await createServerSupabaseClient();
+  } catch {
+    return null;
+  }
+}
+
+export async function listOrganizationVobQueue(): Promise<VobQueueListResult> {
+  const access = await resolveVobAccess();
+  if (access.status !== "ok") {
+    return { status: access.status };
+  }
+
+  const supabase = await openVobClient();
+  if (!supabase) {
+    return { status: "error" };
+  }
+
+  const organizationId = access.organizationId;
+  const [patients, coverages, cases] = await Promise.all([
+    supabase
+      .from("patients")
+      .select(VOB_PATIENT_COLUMNS, { count: "exact" })
+      .eq("organization_id", organizationId)
+      .order("patient_code", { ascending: true })
+      .limit(VOB_LIST_LIMIT),
+    supabase
+      .from("insurance_coverages")
+      .select(CURRENT_COVERAGE_COLUMNS, { count: "exact" })
+      .eq("organization_id", organizationId)
+      .is("superseded_at", null)
+      .in("coverage_rank", [1, 2])
+      .order("patient_id", { ascending: true })
+      .order("coverage_rank", { ascending: true })
+      .limit(VOB_LIST_LIMIT),
+    supabase
+      .from("vob_cases")
+      .select(VOB_CASE_COLUMNS, { count: "exact" })
+      .eq("organization_id", organizationId)
+      .order("opened_at", { ascending: false })
+      .limit(VOB_LIST_LIMIT),
+  ]);
+
+  const ownerIds = textIds(cases.data, "owner_member_id");
+  const members =
+    ownerIds.length === 0
+      ? { data: [] as unknown[], error: null }
+      : await supabase
+          .from("organization_members")
+          .select(MEMBER_COLUMNS)
+          .eq("organization_id", organizationId)
+          .in("id", ownerIds);
+
+  const listed = [patients, coverages, cases];
+  if (listed.some((result) => !result.error && result.count === null)) {
+    return { status: "error" };
+  }
+
+  const truncated = listed.some(
+    (result) =>
+      typeof result.count === "number" &&
+      Array.isArray(result.data) &&
+      result.count > result.data.length,
+  );
+
+  return interpretVobQueueRows({
+    organizationId,
+    patients: patients.data,
+    patientsError: patients.error,
+    coverages: coverages.data,
+    coveragesError: coverages.error,
+    cases: cases.data,
+    casesError: cases.error,
+    members: members.data,
+    membersError: members.error,
+    truncated,
+  });
+}
+
+export async function getOrganizationVobWorkspace(
+  rawCode: string,
+): Promise<VobWorkspaceResult> {
+  const vobCode = canonicalVobCode(rawCode);
+  if (!vobCode) {
+    return { status: "not-found" };
+  }
+
+  const access = await resolveVobAccess();
+  if (access.status !== "ok") {
+    return { status: access.status };
+  }
+
+  const supabase = await openVobClient();
+  if (!supabase) {
+    return { status: "error" };
+  }
+
+  const organizationId = access.organizationId;
+  const caseResult = await supabase
+    .from("vob_cases")
+    .select(VOB_CASE_COLUMNS)
+    .eq("organization_id", organizationId)
+    .eq("vob_code", vobCode)
+    .maybeSingle();
+
+  if (caseResult.error) {
+    return { status: "error" };
+  }
+  if (!caseResult.data) {
+    return { status: "not-found" };
+  }
+
+  const vobCase = mapVobCaseRow(caseResult.data, organizationId);
+  if (!vobCase) {
+    return { status: "error" };
+  }
+
+  const [patientResult, coverageResult, checklistResult, evidenceResult, balanceResult] =
+    await Promise.all([
+      supabase
+        .from("patients")
+        .select(VOB_PATIENT_COLUMNS)
+        .eq("organization_id", organizationId)
+        .eq("id", vobCase.patientId)
+        .maybeSingle(),
+      supabase
+        .from("insurance_coverages")
+        .select(CURRENT_COVERAGE_COLUMNS)
+        .eq("organization_id", organizationId)
+        .eq("id", vobCase.coverageId)
+        .maybeSingle(),
+      supabase
+        .from("vob_checklist_items")
+        .select(VOB_CHECKLIST_COLUMNS, { count: "exact" })
+        .eq("organization_id", organizationId)
+        .eq("vob_case_id", vobCase.id)
+        .limit(VOB_LIST_LIMIT),
+      supabase
+        .from("vob_verification_evidence")
+        .select(VOB_EVIDENCE_COLUMNS, { count: "exact" })
+        .eq("organization_id", organizationId)
+        .eq("vob_case_id", vobCase.id)
+        .limit(VOB_LIST_LIMIT),
+      supabase
+        .from("vob_benefit_balances")
+        .select(VOB_BALANCE_COLUMNS)
+        .eq("organization_id", organizationId)
+        .eq("vob_case_id", vobCase.id)
+        .maybeSingle(),
+    ]);
+
+  const childLists = [checklistResult, evidenceResult];
+  if (
+    childLists.some(
+      (result) =>
+        (!result.error && result.count === null) ||
+        (typeof result.count === "number" &&
+          Array.isArray(result.data) &&
+          result.count > result.data.length),
+    )
+  ) {
+    return { status: "error" };
+  }
+
+  const memberIds = [
+    ...new Set([
+      ...textIds([caseResult.data], "owner_member_id"),
+      ...textIds(evidenceResult.data, "verified_by_member_id"),
+    ]),
+  ];
+  const members =
+    memberIds.length === 0
+      ? { data: [] as unknown[], error: null }
+      : await supabase
+          .from("organization_members")
+          .select(MEMBER_COLUMNS)
+          .eq("organization_id", organizationId)
+          .in("id", memberIds);
+
+  return interpretVobWorkspace({
+    organizationId,
+    vobCode,
+    caseRow: caseResult.data,
+    caseError: caseResult.error,
+    patientRow: patientResult.data,
+    patientError: patientResult.error,
+    coverageRow: coverageResult.data,
+    coverageError: coverageResult.error,
+    checklistRows: checklistResult.data,
+    checklistError: checklistResult.error,
+    evidenceRows: evidenceResult.data,
+    evidenceError: evidenceResult.error,
+    balanceRow: balanceResult.data,
+    balanceError: balanceResult.error,
+    memberRows: members.data,
+    memberError: members.error,
+  });
+}
