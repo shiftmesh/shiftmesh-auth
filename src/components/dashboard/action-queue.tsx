@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { SectionCard } from "@/components/dashboard/section-card";
 import { StatusBadge, priorityLabel } from "@/components/dashboard/status-badge";
+import { VOB_WORK_QUEUE_HREF } from "@/lib/vob/navigation";
 import type { DashboardActionItem } from "@/types/dashboard";
 
 const DUE_CLASS = {
@@ -100,7 +101,7 @@ export function ActionQueue({ items }: { items: DashboardActionItem[] }) {
                     href={item.actionHref ?? `/patients/${item.patientId}`}
                     className="inline-flex rounded-md bg-[#0c2340] px-3 py-1.5 text-sm font-medium whitespace-nowrap text-white hover:bg-[#16365c]"
                   >
-                    Review Case
+                    {item.actionHref === VOB_WORK_QUEUE_HREF ? "VOB queue" : "Review Case"}
                   </Link>
                 </td>
               </tr>

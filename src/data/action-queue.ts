@@ -3,6 +3,7 @@ import { getPatientById } from "@/data/patients";
 import { priorAuthorizationCases } from "@/data/prior-authorizations";
 import { vobRecords } from "@/data/vob";
 import { parseOperationalDate } from "@/lib/authorization-display";
+import { vobDestination } from "@/lib/vob/navigation";
 import type { ActionPriority, DashboardMetric } from "@/types/dashboard";
 import type {
   ActionDueKind,
@@ -177,7 +178,7 @@ function vobActions(): StaffAction[] {
       dueKind: dueKindFromLabel(record.dueDate),
       priority: record.priority,
       status: record.queueStatus,
-      href: `/vob/${patient.id}`,
+      href: vobDestination(null),
     });
   }
   return rows;

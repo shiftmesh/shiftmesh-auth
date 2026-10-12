@@ -4,6 +4,7 @@ import { StatusBadge, priorityLabel } from "@/components/dashboard/status-badge"
 import { BarList } from "@/components/reports/bar-list";
 import { ReportSection } from "@/components/reports/report-section";
 import { REPORT_FOLLOW_UP_RULE } from "@/data/reports";
+import { caseLinkLabel } from "@/lib/vob/navigation";
 import type { ReportsSnapshot } from "@/types/reports";
 
 export function ReportsView({ report }: { report: ReportsSnapshot }) {
@@ -194,7 +195,7 @@ export function ReportsView({ report }: { report: ReportsSnapshot }) {
 
       <ReportSection
         title="Attention required"
-        description="Highest-risk subset from the Action Queue. Open Case goes to the existing VOB or Prior Authorization workspace."
+        description="Highest-risk subset from the Action Queue. Verification rows open the VOB queue. Authorization rows open that case."
         href="/action-queue"
         linkLabel="View Action Queue"
       >
@@ -240,7 +241,7 @@ export function ReportsView({ report }: { report: ReportsSnapshot }) {
                       href={action.href}
                       className="text-sm font-medium text-[#0c2340] underline-offset-2 hover:underline"
                     >
-                      Open Case
+                      {caseLinkLabel(action.href, "Open Case")}
                     </Link>
                   </td>
                 </tr>

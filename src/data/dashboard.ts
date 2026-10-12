@@ -1,3 +1,4 @@
+import { VOB_WORK_QUEUE_HREF } from "@/lib/vob/navigation";
 import type {
   DashboardActionItem,
   DashboardActivity,
@@ -101,7 +102,7 @@ export const dashboardActionQueue: DashboardActionItem[] = [
     owner: "Jordan Lee",
     dueLabel: "Today",
     dueKind: "today",
-    actionHref: "/vob/SM-1001",
+    actionHref: VOB_WORK_QUEUE_HREF,
   },
   {
     id: "aq-aisha-carter",
