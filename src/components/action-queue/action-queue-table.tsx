@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { StatusBadge, priorityLabel } from "@/components/dashboard/status-badge";
 import { OperationalBadge } from "@/components/patients/operational-badge";
+import { caseLinkLabel } from "@/lib/vob/navigation";
 import type { StaffAction } from "@/types/action-queue";
 
 function dueClass(action: StaffAction) {
@@ -110,7 +111,7 @@ export function ActionQueueTable({ actions }: { actions: StaffAction[] }) {
                       href={action.href}
                       className="inline-flex rounded-md bg-[#0c2340] px-3 py-1.5 text-sm font-medium whitespace-nowrap text-white hover:bg-[#16365c]"
                     >
-                      Open Case
+                      {caseLinkLabel(action.href, "Open Case")}
                     </Link>
                   </td>
                 </tr>

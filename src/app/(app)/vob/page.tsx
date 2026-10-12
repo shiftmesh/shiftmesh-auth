@@ -1,24 +1,79 @@
+import { redirect } from "next/navigation";
+import { PatientStatusPanel } from "@/components/patients/patient-status-panel";
 import { VobQueueHeader } from "@/components/vob/vob-queue-header";
 import { VobSummaryCards } from "@/components/vob/vob-summary-cards";
+import { VobUncoveredPatients } from "@/components/vob/vob-uncovered-patients";
 import { VobWorkQueue } from "@/components/vob/vob-work-queue";
-import { listVobQueue } from "@/data/vob";
+import { listOrganizationVobQueue } from "@/lib/vob/read";
+import {
+  filterUncoveredPatients,
+  filterVobPolicies,
+  parseVobQueueFilters,
+  summarizeVobQueue,
+  vobFiltersActive,
+} from "@/lib/vob/model";
+
+export const dynamic = "force-dynamic";
 
 export default async function VobQueuePage({
   searchParams,
 }: {
-  searchParams: Promise<{ q?: string }>;
+  searchParams: Promise<{ q?: string; status?: string; priority?: string }>;
 }) {
-  const { q } = await searchParams;
-  const rows = listVobQueue(q);
+  const params = await searchParams;
+  const filters = parseVobQueueFilters(params);
+  const result = await listOrganizationVobQueue();
+
+  if (result.status === "unauthenticated") {
+    redirect("/login");
+  }
+
+  const filtered = result.status === "ok" && vobFiltersActive(filters);
+  const policies = result.status === "ok" ? filterVobPolicies(result.policies, filters) : [];
+  const uncovered =
+    result.status === "ok" ? filterUncoveredPatients(result.uncovered, filters.query) : [];
+  const summary =
+    result.status === "ok" ? summarizeVobQueue(result.policies, result.uncovered) : null;
 
   return (
     <div className="mx-auto flex max-w-[90rem] flex-col gap-8">
-      <VobQueueHeader query={q} />
+      <VobQueueHeader query={filters.query} status={filters.status} priority={filters.priority} />
       <p className="text-sm text-slate-500">
-        Fictional development data — no real patient information.
+        Organization records from the signed-in account. Use fictional development records
+        only. No real patient information.
       </p>
-      <VobSummaryCards />
-      <VobWorkQueue rows={rows} />
+      {result.status === "restricted" ? (
+        <PatientStatusPanel title="Verification of benefits is limited to operational roles">
+          Scheduler membership does not include the VOB queue. An administrator, manager,
+          or VOB/PA specialist in this organization can open these records.
+        </PatientStatusPanel>
+      ) : null}
+      {result.status === "error" || result.status === "no-membership" ? (
+        <PatientStatusPanel title="Verification of benefits could not be loaded">
+          The organization queue is temporarily unavailable. Refresh the page and try
+          again.
+        </PatientStatusPanel>
+      ) : null}
+      {result.status === "ok" && summary ? (
+        <>
+          <VobSummaryCards summary={summary} />
+          {result.truncated ? (
+            <PatientStatusPanel title="Showing the first 1,000 matching records">
+              The queue reached the read limit, so these counts can be incomplete.
+            </PatientStatusPanel>
+          ) : null}
+          <VobWorkQueue
+            policies={policies}
+            totalPolicies={result.policies.length}
+            filtered={filtered}
+          />
+          <VobUncoveredPatients
+            patients={uncovered}
+            total={result.uncovered.length}
+            query={filters.query}
+          />
+        </>
+      ) : null}
     </div>
   );
 }
