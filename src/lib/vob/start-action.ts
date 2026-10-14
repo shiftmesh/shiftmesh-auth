@@ -18,6 +18,18 @@ export async function startVobVerification(formData: FormData) {
     redirect("/vob?startError=access");
   }
   const supabase = await createServerSupabaseClient();
+  // Validate the selected policy in the currently displayed organization.
+  const { data: coverage, error: coverageError } = await supabase
+    .from("insurance_coverages")
+    .select("id")
+    .eq("id", coverageId)
+    .eq("organization_id", membership.operator.organizationId)
+    .is("superseded_at", null)
+    .in("coverage_rank", [1, 2])
+    .maybeSingle();
+  if (coverageError || !coverage) {
+    redirect("/vob?startError=invalid");
+  }
   const { data, error } = await supabase.rpc("start_vob_verification", {
     p_coverage_id: coverageId,
   });
