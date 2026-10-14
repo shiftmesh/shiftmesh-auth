@@ -32,6 +32,7 @@ export async function startVobVerification(formData: FormData) {
   }
   const { data, error } = await supabase.rpc("start_vob_verification", {
     p_coverage_id: coverageId,
+    p_organization_id: membership.operator.organizationId,
   });
   if (error || typeof data !== "string" || !/^VOB-[0-9]+$/.test(data)) {
     redirect("/vob?startError=failed");
