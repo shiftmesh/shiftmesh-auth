@@ -94,13 +94,13 @@ $$;
 
 revoke all on function public.start_vob_verification(uuid, uuid) from public;
 revoke all on function public.start_vob_verification(uuid, uuid) from anon;
-do $
+do $revoke_service_role$
 begin
   if exists (select 1 from pg_catalog.pg_roles where rolname = 'service_role') then
     execute 'revoke all on function public.start_vob_verification(uuid, uuid) from service_role';
   end if;
 end;
-$;
+$revoke_service_role$;
 grant execute on function public.start_vob_verification(uuid, uuid) to authenticated;
 comment on function public.start_vob_verification(uuid, uuid) is
   'Atomic, RLS-enforced first VOB episode creation for a current coverage; repeated requests return the existing case.';
