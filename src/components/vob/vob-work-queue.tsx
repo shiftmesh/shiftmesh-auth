@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { startVobVerification } from "@/lib/vob/start-action";
+import { StartVerificationButton } from "@/components/vob/start-verification-button";
 import { StatusBadge } from "@/components/dashboard/status-badge";
 import { OperationalBadge } from "@/components/patients/operational-badge";
 import {
@@ -211,9 +212,7 @@ export function VobWorkQueue({
                       ) : (
                         <form action={startVobVerification}>
                           <input type="hidden" name="coverageId" value={policy.coverage.id} />
-                          <button type="submit" className="inline-flex rounded-md bg-[#0c2340] px-3 py-1.5 text-sm font-medium whitespace-nowrap text-white hover:bg-[#16365c]">
-                            Start Verification
-                          </button>
+                          <StartVerificationButton />
                         </form>
                       )}
                     </td>
