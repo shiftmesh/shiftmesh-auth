@@ -54,7 +54,7 @@ begin
     current_stage, priority, eligibility_status, created_by_member_id
   ) values (
     v_coverage.organization_id, '', v_coverage.patient_id, v_coverage.id,
-    'in_progress', 1, 'normal', 'pending', v_member_id
+    'in_progress', 1, 'normal', v_coverage.eligibility_status, v_member_id
   ) returning id, vob_code into v_case_id, v_code;
 
   insert into public.vob_checklist_items
