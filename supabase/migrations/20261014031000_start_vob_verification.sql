@@ -1,14 +1,14 @@
 -- Phase 3B: atomically start the first verification episode for a current policy.
 -- Apply to fictional development project only after migration review.
 -- This function is SECURITY INVOKER: table RLS and grants still apply.
-create or replace function public.start_vob_verification(p_coverage_id uuid)
+create or replace function public.start_vob_verification(p_coverage_id uuid, p_organization_id uuid)
 returns text
 language plpgsql
 security invoker
 set search_path = ''
 as $$
 declare
-  v_coverage public.insurance_coverages%rowtype;
+  v_coverage record;
   v_member_id uuid;
   v_case_id uuid;
   v_code text;
@@ -18,9 +18,13 @@ begin
   end if;
 
   -- Serialize requests for this policy; this also guards concurrent clicks.
-  select * into v_coverage
+  select id, organization_id, patient_id, coverage_rank, eligibility_status
+  into v_coverage
   from public.insurance_coverages
-  where id = p_coverage_id and superseded_at is null
+  where id = p_coverage_id
+    and organization_id = p_organization_id
+    and coverage_rank in (1, 2)
+    and superseded_at is null
   for update;
   if not found then
     raise exception 'Current insurance policy not found' using errcode = 'P0002';
@@ -43,7 +47,7 @@ begin
   from public.vob_cases
   where organization_id = v_coverage.organization_id
     and coverage_id = v_coverage.id
-  order by opened_at desc, id desc
+  order by opened_at desc, vob_code desc
   limit 1;
   if v_code is not null then
     return v_code;
@@ -71,15 +75,32 @@ begin
     action, entity_type, entity_id, change_metadata
   ) values (
     v_coverage.organization_id, auth.uid(), v_member_id,
-    'insert', 'vob_cases', v_case_id, '{"source":"start_verification"}'::jsonb
+    'insert', 'vob_cases', v_case_id,
+    pg_catalog.jsonb_build_object(
+      'source', 'start_verification',
+      'queue_status', 'in_progress',
+      'current_stage', 1,
+      'priority', 'normal',
+      'eligibility_status', v_coverage.eligibility_status::text,
+      'checklist_codes', pg_catalog.jsonb_build_array(
+        'eligibility', 'benefits', 'pa-requirement', 'evidence', 'review'
+      )
+    )
   );
 
   return v_code;
 end;
 $$;
 
-revoke all on function public.start_vob_verification(uuid) from public;
-revoke all on function public.start_vob_verification(uuid) from anon;
-grant execute on function public.start_vob_verification(uuid) to authenticated;
-comment on function public.start_vob_verification(uuid) is
+revoke all on function public.start_vob_verification(uuid, uuid) from public;
+revoke all on function public.start_vob_verification(uuid, uuid) from anon;
+do $
+begin
+  if exists (select 1 from pg_catalog.pg_roles where rolname = 'service_role') then
+    execute 'revoke all on function public.start_vob_verification(uuid, uuid) from service_role';
+  end if;
+end;
+$;
+grant execute on function public.start_vob_verification(uuid, uuid) to authenticated;
+comment on function public.start_vob_verification(uuid, uuid) is
   'Atomic, RLS-enforced first VOB episode creation for a current coverage; repeated requests return the existing case.';
