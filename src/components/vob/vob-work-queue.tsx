@@ -1,4 +1,6 @@
 import Link from "next/link";
+import { startVobVerification } from "@/lib/vob/start-action";
+import { StartVerificationButton } from "@/components/vob/start-verification-button";
 import { StatusBadge } from "@/components/dashboard/status-badge";
 import { OperationalBadge } from "@/components/patients/operational-badge";
 import {
@@ -208,7 +210,10 @@ export function VobWorkQueue({
                           Open VOB
                         </Link>
                       ) : (
-                        <span className="text-sm text-slate-600">No VOB case</span>
+                        <form action={startVobVerification}>
+                          <input type="hidden" name="coverageId" value={policy.coverage.id} />
+                          <StartVerificationButton />
+                        </form>
                       )}
                     </td>
                   </tr>

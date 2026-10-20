@@ -18,7 +18,7 @@ export const dynamic = "force-dynamic";
 export default async function VobQueuePage({
   searchParams,
 }: {
-  searchParams: Promise<{ q?: string; status?: string; priority?: string }>;
+  searchParams: Promise<{ q?: string; status?: string; priority?: string; startError?: string }>;
 }) {
   const params = await searchParams;
   const filters = parseVobQueueFilters(params);
@@ -38,6 +38,11 @@ export default async function VobQueuePage({
   return (
     <div className="mx-auto flex max-w-[90rem] flex-col gap-8">
       <VobQueueHeader query={filters.query} status={filters.status} priority={filters.priority} />
+      {params.startError ? (
+        <PatientStatusPanel title="Verification could not be started">
+          The case was not opened. Check your access and policy status, then try again. If this persists, contact your administrator.
+        </PatientStatusPanel>
+      ) : null}
       <p className="text-sm text-slate-500">
         Organization records from the signed-in account. Use fictional development records
         only. No real patient information.
