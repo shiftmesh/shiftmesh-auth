@@ -169,14 +169,12 @@ export function EligibilityPanel({ workspace }: { workspace: VobWorkspace }) {
         </p>
         <div className="mt-4 flex flex-wrap gap-3">
           <EligibilitySubmitButton
-            intent="draft"
             idle="Save draft"
             pendingLabel="Saving…"
             formAction={saveVobEligibilityDraft}
             tone="secondary"
           />
           <EligibilitySubmitButton
-            intent="complete"
             idle="Complete eligibility"
             pendingLabel="Completing…"
             formAction={completeVobEligibility}

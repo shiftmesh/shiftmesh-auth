@@ -3,21 +3,21 @@
 import { useFormStatus } from "react-dom";
 
 export function EligibilitySubmitButton({
-  intent,
   idle,
   pendingLabel,
   formAction,
   tone,
 }: {
-  intent: "draft" | "complete";
   idle: string;
   pendingLabel: string;
   formAction: (formData: FormData) => void | Promise<void>;
   tone: "primary" | "secondary";
 }) {
   const status = useFormStatus();
-  const submittedIntent = status.data?.get("intent");
-  const thisPending = status.pending && submittedIntent === intent;
+  // The button has no name or value. React uses the name to identify a function
+  // formAction, and a custom name is overridden. The formAction prop selects
+  // the server action, so the surrounding fields stay in the submitted form.
+  const thisPending = status.pending && status.action === formAction;
   const className =
     tone === "primary"
       ? "inline-flex rounded-md bg-[#0c2340] px-3 py-2 text-sm font-medium text-white hover:bg-[#16365c] disabled:cursor-wait disabled:opacity-60"
@@ -26,8 +26,6 @@ export function EligibilitySubmitButton({
   return (
     <button
       type="submit"
-      name="intent"
-      value={intent}
       formAction={formAction}
       disabled={status.pending}
       aria-disabled={status.pending}

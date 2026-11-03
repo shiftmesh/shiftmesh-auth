@@ -6,7 +6,7 @@ import { getOperatorContext } from "@/lib/auth/membership";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import {
   eligibilityCaseIsEditable,
-  prepareEligibilitySave,
+  eligibilityFromFormData,
   type EligibilitySaveMode,
 } from "@/lib/vob/eligibility";
 
@@ -38,17 +38,7 @@ async function saveEligibility(formData: FormData, mode: EligibilitySaveMode) {
     redirect(`${destination}?eligibility=access`);
   }
 
-  const prepared = prepareEligibilitySave(
-    {
-      eligibilityStatus: formData.get("eligibilityStatus"),
-      effectiveOn: formData.get("effectiveOn"),
-      terminationOn: formData.get("terminationOn"),
-      coverageStatusText: formData.get("coverageStatusText"),
-      verificationSource: formData.get("verificationSource"),
-      referenceNumber: formData.get("referenceNumber"),
-    },
-    mode,
-  );
+  const prepared = eligibilityFromFormData(formData, mode);
   if (!prepared.ok) {
     redirect(`${destination}?eligibility=invalid`);
   }

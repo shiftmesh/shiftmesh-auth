@@ -5,6 +5,7 @@ import {
   ELIGIBILITY_TEXT_LIMITS,
   EDITABLE_VOB_QUEUE_STATUSES,
   eligibilityCaseIsEditable,
+  eligibilityFromFormData,
   prepareEligibilitySave,
 } from "./eligibility.ts";
 
@@ -16,6 +17,56 @@ const sourced = {
   verificationSource: "Fictional payer portal",
   referenceNumber: "FICTIONAL-REF-1",
 };
+
+function demoEligibilityForm() {
+  const formData = new FormData();
+  formData.set("eligibilityStatus", "active");
+  formData.set("verificationSource", "Payer portal (demo)");
+  formData.set("effectiveOn", "2026-11-01");
+  formData.set("terminationOn", "");
+  formData.set("coverageStatusText", "Active coverage confirmed - demo");
+  formData.set("referenceNumber", "DEMO-ELIG-001");
+  return formData;
+}
+
+describe("eligibility form submission", () => {
+  it("keeps populated text and date fields for both draft and completion", () => {
+    for (const mode of ["draft", "complete"] as const) {
+      const result = eligibilityFromFormData(demoEligibilityForm(), mode);
+      assert.equal(result.ok, true);
+      if (result.ok) {
+        assert.equal(result.eligibility.eligibilityStatus, "active");
+        assert.equal(result.eligibility.verificationSource, "Payer portal (demo)");
+        assert.equal(result.eligibility.effectiveOn, "2026-11-01");
+        assert.equal(result.eligibility.terminationOn, null);
+        assert.equal(result.eligibility.coverageStatusText, "Active coverage confirmed - demo");
+        assert.equal(result.eligibility.referenceNumber, "DEMO-ELIG-001");
+      }
+    }
+  });
+
+  it("stores blank draft fields as null", () => {
+    const formData = new FormData();
+    formData.set("eligibilityStatus", "active");
+    formData.set("verificationSource", " ");
+    formData.set("effectiveOn", "");
+    formData.set("terminationOn", "");
+    formData.set("coverageStatusText", "");
+    formData.set("referenceNumber", "  ");
+    const result = eligibilityFromFormData(formData, "draft");
+    assert.deepEqual(result, {
+      ok: true,
+      eligibility: {
+        eligibilityStatus: "active",
+        effectiveOn: null,
+        terminationOn: null,
+        coverageStatusText: null,
+        verificationSource: null,
+        referenceNumber: null,
+      },
+    });
+  });
+});
 
 describe("prepareEligibilitySave drafts", () => {
   it("keeps each eligibility finding distinct", () => {

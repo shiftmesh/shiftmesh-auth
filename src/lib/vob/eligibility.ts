@@ -52,6 +52,23 @@ export type EligibilityFieldInput = {
  * Completion requires a verification source. Active and inactive findings also
  * require an effective date. Pending and unable to verify stay distinct from active.
  */
+export function eligibilityFromFormData(
+  formData: FormData,
+  mode: EligibilitySaveMode,
+) {
+  return prepareEligibilitySave(
+    {
+      eligibilityStatus: formData.get("eligibilityStatus"),
+      effectiveOn: formData.get("effectiveOn"),
+      terminationOn: formData.get("terminationOn"),
+      coverageStatusText: formData.get("coverageStatusText"),
+      verificationSource: formData.get("verificationSource"),
+      referenceNumber: formData.get("referenceNumber"),
+    },
+    mode,
+  );
+}
+
 export function prepareEligibilitySave(
   input: EligibilityFieldInput,
   mode: EligibilitySaveMode,

@@ -5,6 +5,7 @@ import { test } from "node:test";
 const migration = readFileSync("supabase/migrations/20261103140000_save_vob_eligibility.sql", "utf8");
 const action = readFileSync("src/lib/vob/eligibility-action.ts", "utf8");
 const panel = readFileSync("src/components/vob/eligibility-panel.tsx", "utf8");
+const button = readFileSync("src/components/vob/eligibility-submit-button.tsx", "utf8");
 const page = readFileSync("src/app/(app)/vob/[vobCode]/page.tsx", "utf8");
 
 test("eligibility RPC is invoker-scoped, locked, and limited to operational members", () => {
@@ -95,6 +96,7 @@ test("server action blocks schedulers and sends the session organization", () =>
   assert.match(action, /\.eq\("organization_id", membership\.operator\.organizationId\)/);
   assert.match(action, /p_organization_id: membership\.operator\.organizationId/);
   assert.match(action, /p_complete: mode === "complete"/);
+  assert.match(action, /eligibilityFromFormData\(formData, mode\)/);
   assert.match(action, /save_vob_eligibility/);
   assert.match(action, /eligibilityCaseIsEditable/);
   assert.match(action, /eligibility=closed/);
@@ -107,7 +109,21 @@ test("workspace offers draft and complete actions without a new case", () => {
   assert.match(panel, /completeVobEligibility/);
   assert.match(panel, /Save draft/);
   assert.match(panel, /Complete eligibility/);
-  assert.match(panel, /name="eligibilityStatus"/);
+  for (const field of [
+    "eligibilityStatus",
+    "verificationSource",
+    "effectiveOn",
+    "terminationOn",
+    "coverageStatusText",
+    "referenceNumber",
+  ]) {
+    assert.match(panel, new RegExp(`name="${field}"`));
+  }
+  assert.match(panel, /formAction=\{saveVobEligibilityDraft\}/);
+  assert.match(panel, /formAction=\{completeVobEligibility\}/);
+  assert.match(button, /formAction=\{formAction\}/);
+  assert.doesNotMatch(button, /\bname=/);
+  assert.doesNotMatch(button, /\bvalue=/);
   assert.match(page, /eligibility === "draft"/);
   assert.match(page, /eligibility === "complete"/);
   assert.match(page, /eligibility === "access"/);
