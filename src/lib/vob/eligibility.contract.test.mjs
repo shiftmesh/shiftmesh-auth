@@ -1,0 +1,89 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+
+const migration = readFileSync("supabase/migrations/20261103140000_save_vob_eligibility.sql", "utf8");
+const action = readFileSync("src/lib/vob/eligibility-action.ts", "utf8");
+const panel = readFileSync("src/components/vob/eligibility-panel.tsx", "utf8");
+const page = readFileSync("src/app/(app)/vob/[vobCode]/page.tsx", "utf8");
+
+test("eligibility RPC is invoker-scoped, locked, and limited to operational members", () => {
+  assert.match(migration, /security invoker/i);
+  assert.match(migration, /set search_path = ''/);
+  assert.match(migration, /organization_id = p_organization_id/);
+  assert.match(migration, /for update/);
+  assert.match(migration, /auth\.uid\(\) is null/);
+  assert.match(migration, /profile_id = auth\.uid\(\)/);
+  assert.match(migration, /status = 'active'/);
+  assert.match(migration, /role in \('administrator', 'manager', 'vob_pa_specialist'\)/);
+});
+
+test("eligibility RPC updates the existing case and checklist without creating a case", () => {
+  assert.match(migration, /update public\.vob_cases/);
+  assert.match(migration, /eligibility_status = p_eligibility_status/);
+  assert.match(migration, /eligibility_effective_on = p_effective_on/);
+  assert.match(migration, /eligibility_termination_on = p_termination_on/);
+  assert.match(migration, /coverage_status_text = v_wording/);
+  assert.match(migration, /verification_source = v_source/);
+  assert.match(migration, /eligibility_reference_number = v_reference/);
+  assert.match(migration, /update public\.vob_checklist_items/);
+  assert.match(migration, /item_code = 'eligibility'/);
+  assert.doesNotMatch(migration, /insert into public\.vob_cases/);
+  assert.doesNotMatch(migration, /update public\.insurance_coverages/);
+  assert.doesNotMatch(migration, /queue_status/);
+  assert.doesNotMatch(migration, /review_outcome/);
+});
+
+test("completion and draft checklist states stay separate", () => {
+  assert.match(migration, /'complete'::public\.checklist_state/);
+  assert.match(migration, /'needs_review'::public\.checklist_state/);
+  assert.match(migration, /Verification source is required to complete eligibility/);
+  assert.match(migration, /Effective date is required for an active or inactive eligibility finding/);
+  assert.match(migration, /'active'::public\.eligibility_status/);
+  assert.match(migration, /'inactive'::public\.eligibility_status/);
+});
+
+test("audit metadata records the finding status and omits reference text", () => {
+  assert.match(migration, /insert into public\.audit_events/);
+  assert.match(migration, /'update', 'vob_cases'/);
+  assert.match(migration, /'eligibility_draft'/);
+  assert.match(migration, /'eligibility_complete'/);
+  assert.match(migration, /'eligibility_status', p_eligibility_status::text/);
+  assert.match(migration, /'checklist_code', 'eligibility'/);
+  assert.doesNotMatch(migration, /'eligibility_reference_number'/);
+  assert.doesNotMatch(migration, /'reference_number'/);
+  assert.doesNotMatch(migration, /'verification_source'/);
+  assert.doesNotMatch(migration, /'coverage_status_text'/);
+  assert.doesNotMatch(migration, /'member_id'/);
+  assert.doesNotMatch(migration, /'group_number'/);
+});
+
+test("RPC permissions and PostgreSQL dollar-quote block are well formed", () => {
+  assert.match(migration, /do \$revoke_service_role\$[\s\S]*?\$revoke_service_role\$;/);
+  assert.match(migration, /revoke all on function public\.save_vob_eligibility\(uuid, uuid, public\.eligibility_status, date, date, text, text, text, boolean\) from public/);
+  assert.match(migration, /from anon/);
+  assert.match(migration, /from service_role/);
+  assert.match(migration, /grant execute on function public\.save_vob_eligibility\(uuid, uuid, public\.eligibility_status, date, date, text, text, text, boolean\) to authenticated/);
+});
+
+test("server action blocks schedulers and sends the session organization", () => {
+  assert.match(action, /getOperatorContext\(\)/);
+  assert.match(action, /role === "scheduler"/);
+  assert.match(action, /eligibility=access/);
+  assert.match(action, /\.eq\("organization_id", membership\.operator\.organizationId\)/);
+  assert.match(action, /p_organization_id: membership\.operator\.organizationId/);
+  assert.match(action, /p_complete: mode === "complete"/);
+  assert.match(action, /save_vob_eligibility/);
+  assert.doesNotMatch(action, /insurance_coverages/);
+});
+
+test("workspace offers draft and complete actions without a new case", () => {
+  assert.match(panel, /saveVobEligibilityDraft/);
+  assert.match(panel, /completeVobEligibility/);
+  assert.match(panel, /Save draft/);
+  assert.match(panel, /Complete eligibility/);
+  assert.match(panel, /name="eligibilityStatus"/);
+  assert.match(page, /eligibility === "draft"/);
+  assert.match(page, /eligibility === "complete"/);
+  assert.match(page, /eligibility === "access"/);
+});
