@@ -59,8 +59,8 @@ test(
       );
       assert.match(output, /draft-values\|passed/);
       assert.match(output, /blank-draft\|passed/);
-      assert.match(output, /function_after_rollback\nabsent/);
-      assert.match(output, /review_orgs_after_rollback\n0/);
+      assert.equal(labeledValue(output, "function_after_rollback"), labeledValue(output, "function_before"));
+      assert.equal(labeledValue(output, "review_orgs_after_rollback"), "0");
       execFileSync(
         "docker",
         ["exec", DATABASE, "rm", "-f", "/tmp/phase3c-eligibility-fn.sql", "/tmp/phase3c-eligibility-proof.sql"],
@@ -72,8 +72,18 @@ test(
   },
 );
 
+function labeledValue(output, label) {
+  const match = output.match(new RegExp(`${label}\\n([^\\n]+)`));
+  assert.ok(match, `${label} missing from local database output`);
+  return match[1];
+}
+
 function proofSql() {
   return String.raw`
+select coalesce(
+  to_regprocedure('public.save_vob_eligibility(uuid,uuid,public.eligibility_status,date,date,text,text,text,boolean)')::text,
+  'absent'
+) as function_before;
 begin;
 \i /tmp/phase3c-eligibility-fn.sql
 create temp table review_results (

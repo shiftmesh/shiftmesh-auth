@@ -33,7 +33,9 @@ Audit metadata contains `source` (`eligibility_draft` or `eligibility_complete`)
 
 ## Verification
 
-Automated coverage is `src/lib/vob/eligibility.test.ts`, `src/lib/vob/eligibility.contract.test.mjs`, and `src/lib/vob/eligibility.rpc.integration.test.mjs`. The form test submits the fictional draft values `Payer portal (demo)`, `2026-11-01`, `Active coverage confirmed - demo`, and `DEMO-ELIG-001` for both draft and completion, and it checks that a blank draft becomes null. The RPC test runs those same values through `save_vob_eligibility` on the local database and rolls the transaction back. It skips when that database is not running. A person does not need to type the values into the browser for this regression. Do not create a second hosted case.
+Automated coverage is `src/lib/vob/eligibility.test.ts`, `src/lib/vob/eligibility.contract.test.mjs`, `src/lib/vob/eligibility.rpc.integration.test.mjs`, and `tests/e2e/eligibility.spec.ts`. The form test submits the fictional draft values `Payer portal (demo)`, `2026-11-01`, `Active coverage confirmed - demo`, and `DEMO-ELIG-001` for both draft and completion, and it checks that a blank draft becomes null. The RPC test runs those same values through `save_vob_eligibility` on the local database and rolls the transaction back. It skips when that database is not running.
+
+`npm run test:e2e` repeats the browser flow on a disposable local Supabase only. It signs in a seeded operational user, starts verification, saves those draft values, reloads, completes eligibility, and checks the audit, the original coverage, and a single case. The runner refuses any Supabase URL other than `https://127.0.0.1:8443`. It removes the fixture when the run finishes, including after a failure. `npm test` does not start this browser run. GitHub Actions does not have this local database. Do not create a second hosted case.
 
 ## Remaining limitations
 
