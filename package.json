@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test": "node --experimental-strip-types --import ./src/test/register.mjs --test src/lib/patients/coverage.test.ts src/lib/vob/model.test.ts src/lib/vob/navigation.test.ts src/lib/vob/start-verification.contract.test.mjs src/lib/vob/eligibility.test.ts src/lib/vob/eligibility.contract.test.mjs"
+    "test": "node --experimental-strip-types --import ./src/test/register.mjs --test src/lib/patients/coverage.test.ts src/lib/vob/model.test.ts src/lib/vob/navigation.test.ts src/lib/vob/start-verification.contract.test.mjs src/lib/vob/eligibility.test.ts src/lib/vob/eligibility.contract.test.mjs src/lib/vob/eligibility.rpc.integration.test.mjs"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.7",

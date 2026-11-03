@@ -1,6 +1,6 @@
 # Phase 3C.1 — Eligibility verification
 
-Status: implemented on draft branch `feature/phase-3c-eligibility`. Migration `supabase/migrations/20261103140000_save_vob_eligibility.sql` is not applied to hosted Supabase.
+Status: implemented on draft branch `feature/phase-3c-eligibility`. Migration `supabase/migrations/20261103140000_save_vob_eligibility.sql` is applied to ShiftMesh Auth Dev only. It is not applied to production.
 
 ## Behavior
 
@@ -33,9 +33,7 @@ Audit metadata contains `source` (`eligibility_draft` or `eligibility_complete`)
 
 ## Verification
 
-Automated coverage is `src/lib/vob/eligibility.test.ts` and `src/lib/vob/eligibility.contract.test.mjs`. Run `npm test`, `npx tsc --noEmit`, `npm run lint`, and `npm run build`.
-
-Fictional browser checks belong on the existing case `VOB-1001` after the migration is reviewed and applied to ShiftMesh Auth Dev. Do not create a second case.
+Automated coverage is `src/lib/vob/eligibility.test.ts`, `src/lib/vob/eligibility.contract.test.mjs`, and `src/lib/vob/eligibility.rpc.integration.test.mjs`. The form test submits the fictional draft values `Payer portal (demo)`, `2026-11-01`, `Active coverage confirmed - demo`, and `DEMO-ELIG-001` for both draft and completion, and it checks that a blank draft becomes null. The RPC test runs those same values through `save_vob_eligibility` on the local database and rolls the transaction back. It skips when that database is not running. A person does not need to type the values into the browser for this regression. Do not create a second hosted case.
 
 ## Remaining limitations
 
@@ -50,4 +48,4 @@ Fictional browser checks belong on the existing case `VOB-1001` after the migrat
 - Scheduler denial inside the RPC is `P0002` when row-level security hides the case. The server action returns the access message before calling the RPC.
 - The page uses the earliest active membership. The RPC allows any organization where the caller is an active operational member.
 - GitHub Actions workflow `.github/workflows/phase-3b-checks.yml` is active, and earlier runs were `startup_failure` on the deleted `BuildFailed` workflow. Local checks remain required until a job runs.
-- This migration is not deployed.
+- This migration is deployed to ShiftMesh Auth Dev. It is not deployed to production. The manual form remains the exception path. The primary workflow is the automation roadmap in `docs/phase-3c-automation-roadmap.md`.
