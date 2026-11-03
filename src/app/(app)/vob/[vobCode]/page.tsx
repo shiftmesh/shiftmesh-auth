@@ -106,6 +106,15 @@ function eligibilityNotice(eligibility: string | undefined) {
       </PatientStatusPanel>
     );
   }
+  if (eligibility === "closed") {
+    return (
+      <PatientStatusPanel title="Eligibility is closed for this case">
+        Verified, unable-to-verify, and completed verification cases keep their stored
+        eligibility finding. A not-started, in-progress, or needs-review case can still
+        be edited while it has no completion time.
+      </PatientStatusPanel>
+    );
+  }
   if (eligibility === "failed") {
     return (
       <PatientStatusPanel title="Eligibility could not be saved">

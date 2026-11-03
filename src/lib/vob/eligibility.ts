@@ -6,6 +6,29 @@ import {
 
 export type EligibilitySaveMode = "draft" | "complete";
 
+/** Queue values that still accept eligibility edits when completed_at is null. */
+export const EDITABLE_VOB_QUEUE_STATUSES = [
+  "not_started",
+  "in_progress",
+  "needs_review",
+] as const;
+
+export const ELIGIBILITY_TEXT_LIMITS = {
+  coverageStatusText: 500,
+  verificationSource: 200,
+  referenceNumber: 100,
+} as const;
+
+export function eligibilityCaseIsEditable(
+  queueStatus: unknown,
+  completedAt: string | null,
+) {
+  return (
+    completedAt === null &&
+    EDITABLE_VOB_QUEUE_STATUSES.some((status) => status === queueStatus)
+  );
+}
+
 export type NormalizedEligibility = {
   eligibilityStatus: EligibilityStatus;
   effectiveOn: string | null;
@@ -39,9 +62,18 @@ export function prepareEligibilitySave(
 
   const effectiveOn = optionalDate(input.effectiveOn);
   const terminationOn = optionalDate(input.terminationOn);
-  const coverageStatusText = optionalText(input.coverageStatusText);
-  const verificationSource = optionalText(input.verificationSource);
-  const referenceNumber = optionalText(input.referenceNumber);
+  const coverageStatusText = optionalText(
+    input.coverageStatusText,
+    ELIGIBILITY_TEXT_LIMITS.coverageStatusText,
+  );
+  const verificationSource = optionalText(
+    input.verificationSource,
+    ELIGIBILITY_TEXT_LIMITS.verificationSource,
+  );
+  const referenceNumber = optionalText(
+    input.referenceNumber,
+    ELIGIBILITY_TEXT_LIMITS.referenceNumber,
+  );
   if (
     effectiveOn === undefined ||
     terminationOn === undefined ||
@@ -89,11 +121,14 @@ export function isEligibilityStatus(value: unknown): value is EligibilityStatus 
   return ELIGIBILITY_STATUSES.some((status) => status === value);
 }
 
-function optionalText(value: unknown) {
+function optionalText(value: unknown, maxLength: number) {
   if (typeof value !== "string") {
     return undefined;
   }
   const trimmed = value.trim();
+  if (trimmed.length > maxLength) {
+    return undefined;
+  }
   return trimmed.length > 0 ? trimmed : null;
 }
 

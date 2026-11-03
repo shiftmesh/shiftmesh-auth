@@ -36,7 +36,7 @@ begin
   end if;
 
   -- Serialize edits for this case. Patient and coverage links stay unchanged.
-  select id, organization_id
+  select id, organization_id, queue_status, completed_at
   into v_case
   from public.vob_cases
   where id = p_vob_case_id
@@ -57,6 +57,19 @@ begin
     raise exception 'Operational membership required' using errcode = '42501';
   end if;
 
+  -- Open queue values are not_started, in_progress, and needs_review.
+  -- verified and unable_to_verify are finished. completed_at closes the case
+  -- even when the queue value was left open. Rejection happens before any write.
+  if v_case.completed_at is not null
+     or v_case.queue_status not in (
+       'not_started'::public.vob_queue_status,
+       'in_progress'::public.vob_queue_status,
+       'needs_review'::public.vob_queue_status
+     ) then
+    raise exception 'Eligibility can be saved only while the verification case is open'
+      using errcode = 'P0003';
+  end if;
+
   if p_termination_on is not null
      and p_effective_on is not null
      and p_termination_on < p_effective_on then
@@ -66,6 +79,14 @@ begin
   v_wording := nullif(btrim(coalesce(p_coverage_status_text, '')), '');
   v_source := nullif(btrim(coalesce(p_verification_source, '')), '');
   v_reference := nullif(btrim(coalesce(p_reference_number, '')), '');
+
+  -- Status is already the eligibility_status enum. These text columns have no
+  -- table length check, so the RPC bounds the values it stores.
+  if pg_catalog.char_length(v_wording) > 500
+     or pg_catalog.char_length(v_source) > 200
+     or pg_catalog.char_length(v_reference) > 100 then
+    raise exception 'Eligibility text exceeds the allowed length' using errcode = '23514';
+  end if;
 
   if p_complete then
     if v_source is null then
@@ -130,4 +151,4 @@ end;
 $revoke_service_role$;
 grant execute on function public.save_vob_eligibility(uuid, uuid, public.eligibility_status, date, date, text, text, text, boolean) to authenticated;
 comment on function public.save_vob_eligibility(uuid, uuid, public.eligibility_status, date, date, text, text, text, boolean) is
-  'Updates eligibility findings on one existing VOB case. Draft leaves the checklist in needs_review. Completion marks only that checklist item and does not verify the case.';
+  'Updates eligibility findings on one open VOB case. verified, unable_to_verify, and completed cases are rejected before any write. Draft leaves the checklist in needs_review. Completion marks only that checklist item and does not verify the case.';

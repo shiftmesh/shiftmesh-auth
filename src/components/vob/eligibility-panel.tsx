@@ -1,3 +1,4 @@
+import { DefinitionList } from "@/components/patients/definition-list";
 import { OperationalBadge } from "@/components/patients/operational-badge";
 import { EligibilitySubmitButton } from "@/components/vob/eligibility-submit-button";
 import {
@@ -6,10 +7,19 @@ import {
   type EligibilityStatus,
 } from "@/lib/patients/coverage";
 import {
+  ELIGIBILITY_TEXT_LIMITS,
+  eligibilityCaseIsEditable,
+} from "@/lib/vob/eligibility";
+import {
   completeVobEligibility,
   saveVobEligibilityDraft,
 } from "@/lib/vob/eligibility-action";
-import { formatChecklistState, type VobWorkspace } from "@/lib/vob/model";
+import {
+  formatChecklistState,
+  formatOptionalDate,
+  formatOptionalText,
+  type VobWorkspace,
+} from "@/lib/vob/model";
 
 const fieldClassName =
   "mt-2 w-full rounded-lg border border-slate-300 bg-white px-3 py-3 text-base text-slate-900 outline-none focus:border-slate-500 focus:ring-2 focus:ring-slate-200";
@@ -18,6 +28,10 @@ export function EligibilityPanel({ workspace }: { workspace: VobWorkspace }) {
   const eligibility = workspace.vobCase.eligibilityStatus;
   const checklistItem = workspace.checklist.find((item) => item.itemCode === "eligibility");
   const label = formatEligibilityStatus(eligibility);
+  const editable = eligibilityCaseIsEditable(
+    workspace.vobCase.queueStatus,
+    workspace.vobCase.completedAt,
+  );
 
   return (
     <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
@@ -60,6 +74,7 @@ export function EligibilityPanel({ workspace }: { workspace: VobWorkspace }) {
           This finding is pending. Pending remains separate from active coverage.
         </p>
       ) : null}
+      {editable ? (
       <form action={saveVobEligibilityDraft} className="mt-5">
         <input type="hidden" name="vobCaseId" value={workspace.vobCase.id} />
         <input type="hidden" name="vobCode" value={workspace.vobCase.vobCode} />
@@ -90,6 +105,7 @@ export function EligibilityPanel({ workspace }: { workspace: VobWorkspace }) {
               name="verificationSource"
               type="text"
               defaultValue={workspace.vobCase.verificationSource ?? ""}
+              maxLength={ELIGIBILITY_TEXT_LIMITS.verificationSource}
               autoComplete="off"
               className={fieldClassName}
             />
@@ -127,6 +143,7 @@ export function EligibilityPanel({ workspace }: { workspace: VobWorkspace }) {
               name="coverageStatusText"
               type="text"
               defaultValue={workspace.vobCase.coverageStatusText ?? ""}
+              maxLength={ELIGIBILITY_TEXT_LIMITS.coverageStatusText}
               autoComplete="off"
               className={fieldClassName}
             />
@@ -140,6 +157,7 @@ export function EligibilityPanel({ workspace }: { workspace: VobWorkspace }) {
               name="referenceNumber"
               type="text"
               defaultValue={workspace.vobCase.eligibilityReferenceNumber ?? ""}
+              maxLength={ELIGIBILITY_TEXT_LIMITS.referenceNumber}
               autoComplete="off"
               className={fieldClassName}
             />
@@ -147,7 +165,7 @@ export function EligibilityPanel({ workspace }: { workspace: VobWorkspace }) {
         </div>
         <p className="mt-4 text-sm leading-6 text-slate-600">
           Completion requires a verification source. An active or inactive finding also
-          requires an effective date.           Pending and unable to verify can be completed without dates.
+          requires an effective date. Pending and unable to verify can be completed without dates.
         </p>
         <div className="mt-4 flex flex-wrap gap-3">
           <EligibilitySubmitButton
@@ -166,6 +184,39 @@ export function EligibilityPanel({ workspace }: { workspace: VobWorkspace }) {
           />
         </div>
       </form>
+      ) : (
+        <div className="mt-5">
+          <p className="mb-4 text-sm leading-6 text-slate-600">
+            This verification case is verified, unable to verify, or completed. The stored
+            eligibility finding is shown here and cannot be changed.
+          </p>
+          <DefinitionList
+            fields={[
+              { label: "VOB eligibility", value: label },
+              {
+                label: "Effective date",
+                value: formatOptionalDate(workspace.vobCase.eligibilityEffectiveOn),
+              },
+              {
+                label: "Termination date",
+                value: formatOptionalDate(workspace.vobCase.eligibilityTerminationOn),
+              },
+              {
+                label: "Payer coverage wording",
+                value: formatOptionalText(workspace.vobCase.coverageStatusText),
+              },
+              {
+                label: "Verification source",
+                value: formatOptionalText(workspace.vobCase.verificationSource),
+              },
+              {
+                label: "Reference number",
+                value: formatOptionalText(workspace.vobCase.eligibilityReferenceNumber),
+              },
+            ]}
+          />
+        </div>
+      )}
     </section>
   );
 }

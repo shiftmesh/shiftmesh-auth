@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { ELIGIBILITY_STATUSES } from "@/lib/patients/coverage";
-import { prepareEligibilitySave } from "./eligibility.ts";
+import {
+  ELIGIBILITY_TEXT_LIMITS,
+  EDITABLE_VOB_QUEUE_STATUSES,
+  eligibilityCaseIsEditable,
+  prepareEligibilitySave,
+} from "./eligibility.ts";
 
 const sourced = {
   eligibilityStatus: "active",
@@ -67,6 +72,60 @@ describe("prepareEligibilitySave drafts", () => {
       ).ok,
       false,
     );
+  });
+});
+
+describe("eligibility case editability", () => {
+  it("allows open queue statuses only while the case has no completion time", () => {
+    for (const queueStatus of EDITABLE_VOB_QUEUE_STATUSES) {
+      assert.equal(eligibilityCaseIsEditable(queueStatus, null), true);
+      assert.equal(eligibilityCaseIsEditable(queueStatus, "2026-11-03T18:00:00.000Z"), false);
+    }
+  });
+
+  it("rejects verified and unable-to-verify queue outcomes", () => {
+    assert.equal(eligibilityCaseIsEditable("verified", null), false);
+    assert.equal(eligibilityCaseIsEditable("unable_to_verify", null), false);
+    assert.equal(eligibilityCaseIsEditable("closed", null), false);
+  });
+});
+
+describe("eligibility text limits", () => {
+  it("rejects text longer than the database limits", () => {
+    assert.equal(
+      prepareEligibilitySave(
+        { ...sourced, coverageStatusText: "x".repeat(ELIGIBILITY_TEXT_LIMITS.coverageStatusText + 1) },
+        "draft",
+      ).ok,
+      false,
+    );
+    assert.equal(
+      prepareEligibilitySave(
+        { ...sourced, verificationSource: "x".repeat(ELIGIBILITY_TEXT_LIMITS.verificationSource + 1) },
+        "draft",
+      ).ok,
+      false,
+    );
+    assert.equal(
+      prepareEligibilitySave(
+        { ...sourced, referenceNumber: "x".repeat(ELIGIBILITY_TEXT_LIMITS.referenceNumber + 1) },
+        "draft",
+      ).ok,
+      false,
+    );
+  });
+
+  it("accepts text at the database limits", () => {
+    const result = prepareEligibilitySave(
+      {
+        ...sourced,
+        coverageStatusText: "x".repeat(ELIGIBILITY_TEXT_LIMITS.coverageStatusText),
+        verificationSource: "y".repeat(ELIGIBILITY_TEXT_LIMITS.verificationSource),
+        referenceNumber: "z".repeat(ELIGIBILITY_TEXT_LIMITS.referenceNumber),
+      },
+      "complete",
+    );
+    assert.equal(result.ok, true);
   });
 });
 

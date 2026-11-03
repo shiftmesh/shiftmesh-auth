@@ -13,11 +13,15 @@ Operational staff can edit the eligibility finding on an existing VOB workspace.
 - `verification_source`
 - `eligibility_reference_number`
 
-Save draft stores those fields and sets the `eligibility` checklist item to `needs_review`. Complete eligibility stores the same fields and sets that item to `complete` after validation. Neither action changes `queue_status`, `current_stage`, `review_outcome`, the patient, the coverage, or any other checklist item. Neither action inserts a `vob_cases` row.
+Save draft stores those fields and sets the `eligibility` checklist item to `needs_review`. Complete eligibility stores the same fields and sets that item to `complete` after validation. Neither action changes `queue_status`, `current_stage`, `review_outcome`, `completed_at`, the patient, the coverage, or any other checklist item. Neither action inserts a `vob_cases` row.
+
+`public.vob_queue_status` is `not_started`, `in_progress`, `needs_review`, `verified`, and `unable_to_verify`. There is no `closed` value. `verified` is the completed queue outcome. `completed_at` is the closure timestamp. The RPC accepts an edit only when `completed_at` is null and `queue_status` is `not_started`, `in_progress`, or `needs_review`. `verified`, queue `unable_to_verify`, and any row with `completed_at` set are rejected with `P0003` before the case update and before the audit insert. `review_outcome` does not close the case.
 
 A draft may omit the source and both dates. Completion requires a non-blank verification source. An `active` or `inactive` finding also requires an effective date. `pending` and `unable_to_verify` can be completed without dates. The saved status is the selected status. Nothing rewrites `pending`, `inactive`, or `unable_to_verify` to `active`.
 
 The end date must be on or after the effective date when both are present.
+
+`eligibility_status` is the Postgres enum, so a value outside those four findings is rejected by the function signature. The text columns have no table length check. This RPC rejects payer wording longer than 500 characters, a verification source longer than 200 characters, and a reference number longer than 100 characters. That rejection also happens before any write.
 
 ## Authorization and audit
 
@@ -40,6 +44,8 @@ Fictional browser checks belong on the existing case `VOB-1001` after the migrat
 - Each save appends one audit event, including a repeated save of the same finding.
 - A draft moves the eligibility checklist item to `needs_review`, including when that item was already `complete`.
 - Completing eligibility does not mark the case verified and does not advance the stage.
+- A verified, queue unable-to-verify, or completed case cannot be edited through this RPC. Direct table updates by an operational member are still granted by the earlier policies.
+- `needs_review` and `not_started` remain editable while `completed_at` is null. `review_outcome` alone does not lock the case.
 - The reference number and verification source are stored on the case. They are omitted from the audit payload and from this document's examples.
 - Scheduler denial inside the RPC is `P0002` when row-level security hides the case. The server action returns the access message before calling the RPC.
 - The page uses the earliest active membership. The RPC allows any organization where the caller is an active operational member.

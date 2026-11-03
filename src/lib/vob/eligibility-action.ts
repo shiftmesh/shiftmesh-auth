@@ -4,7 +4,11 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { getOperatorContext } from "@/lib/auth/membership";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
-import { prepareEligibilitySave, type EligibilitySaveMode } from "@/lib/vob/eligibility";
+import {
+  eligibilityCaseIsEditable,
+  prepareEligibilitySave,
+  type EligibilitySaveMode,
+} from "@/lib/vob/eligibility";
 
 const CASE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const VOB_CODE = /^VOB-[0-9]+$/;
@@ -52,13 +56,20 @@ async function saveEligibility(formData: FormData, mode: EligibilitySaveMode) {
   const supabase = await createServerSupabaseClient();
   const { data: existing, error: existingError } = await supabase
     .from("vob_cases")
-    .select("id")
+    .select("id, queue_status, completed_at")
     .eq("id", caseId)
     .eq("organization_id", membership.operator.organizationId)
     .eq("vob_code", vobCode)
     .maybeSingle();
   if (existingError || !existing) {
     redirect(`${destination}?eligibility=invalid`);
+  }
+  const completedAt =
+    typeof existing.completed_at === "string" && existing.completed_at.length > 0
+      ? existing.completed_at
+      : null;
+  if (!eligibilityCaseIsEditable(existing.queue_status, completedAt)) {
+    redirect(`${destination}?eligibility=closed`);
   }
 
   const eligibility = prepared.eligibility;
@@ -81,6 +92,9 @@ async function saveEligibility(formData: FormData, mode: EligibilitySaveMode) {
     }
     if (code === "42501") {
       redirect(`${destination}?eligibility=access`);
+    }
+    if (code === "P0003") {
+      redirect(`${destination}?eligibility=closed`);
     }
     redirect(`${destination}?eligibility=failed`);
   }

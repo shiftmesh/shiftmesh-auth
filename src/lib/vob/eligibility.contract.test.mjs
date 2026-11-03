@@ -30,8 +30,30 @@ test("eligibility RPC updates the existing case and checklist without creating a
   assert.match(migration, /item_code = 'eligibility'/);
   assert.doesNotMatch(migration, /insert into public\.vob_cases/);
   assert.doesNotMatch(migration, /update public\.insurance_coverages/);
-  assert.doesNotMatch(migration, /queue_status/);
+  assert.doesNotMatch(migration, /queue_status =/);
+  assert.doesNotMatch(migration, /completed_at =/);
   assert.doesNotMatch(migration, /review_outcome/);
+});
+
+test("closed cases are rejected before any case update or audit insert", () => {
+  const closed = migration.indexOf("Eligibility can be saved only while the verification case is open");
+  const update = migration.indexOf("update public.vob_cases");
+  const audit = migration.indexOf("insert into public.audit_events");
+  assert.ok(closed > 0);
+  assert.ok(update > closed);
+  assert.ok(audit > closed);
+  assert.match(migration, /completed_at is not null/);
+  assert.match(migration, /'not_started'::public\.vob_queue_status/);
+  assert.match(migration, /'in_progress'::public\.vob_queue_status/);
+  assert.match(migration, /'needs_review'::public\.vob_queue_status/);
+  assert.match(migration, /using errcode = 'P0003'/);
+});
+
+test("eligibility text length is bounded in the database function", () => {
+  assert.match(migration, /pg_catalog\.char_length\(v_wording\) > 500/);
+  assert.match(migration, /pg_catalog\.char_length\(v_source\) > 200/);
+  assert.match(migration, /pg_catalog\.char_length\(v_reference\) > 100/);
+  assert.match(migration, /Eligibility text exceeds the allowed length/);
 });
 
 test("completion and draft checklist states stay separate", () => {
@@ -74,6 +96,9 @@ test("server action blocks schedulers and sends the session organization", () =>
   assert.match(action, /p_organization_id: membership\.operator\.organizationId/);
   assert.match(action, /p_complete: mode === "complete"/);
   assert.match(action, /save_vob_eligibility/);
+  assert.match(action, /eligibilityCaseIsEditable/);
+  assert.match(action, /eligibility=closed/);
+  assert.match(action, /code === "P0003"/);
   assert.doesNotMatch(action, /insurance_coverages/);
 });
 
@@ -86,4 +111,6 @@ test("workspace offers draft and complete actions without a new case", () => {
   assert.match(page, /eligibility === "draft"/);
   assert.match(page, /eligibility === "complete"/);
   assert.match(page, /eligibility === "access"/);
+  assert.match(page, /eligibility === "closed"/);
+  assert.match(panel, /eligibilityCaseIsEditable/);
 });
