@@ -38,4 +38,4 @@ Do not start these until there is a contract, credentials, and a compliance revi
 
 ## Immediate next step
 
-Add the simulated adapter, mapper, and exception rules as a tested module on a new branch after PR #18. Point it at fictional data only. Keep the manual form on `save_vob_eligibility`. Do not route the unattended simulator through that user-authenticated RPC. Define the worker write boundary before any background job updates a case. Do not connect a real payer in that step.
+Phase 3C.2 starts in `docs/phase-3c2-automated-eligibility.md`. The simulated adapter, mapper, and rules are pure modules. The worker migration is prepared for review and is not applied. Keep the manual form on `save_vob_eligibility`. Do not route the unattended simulator through that user-authenticated RPC. Do not connect a real payer in this step.
