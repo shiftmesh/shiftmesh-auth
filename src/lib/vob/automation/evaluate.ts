@@ -1,6 +1,10 @@
 import { workerScopeAllows } from "@/lib/vob/automation/access";
 import { automationAuditMetadata, automationEvidence, sanitizeEvidencePayload } from "@/lib/vob/automation/audit";
-import { decisionFingerprint, resolveAttempt } from "@/lib/vob/automation/idempotency";
+import {
+  decisionFingerprint,
+  isOpaqueTransactionId,
+  resolveAttempt,
+} from "@/lib/vob/automation/idempotency";
 import { mapSimulatedResponse } from "@/lib/vob/automation/map-response";
 import { classifyEligibilityResponse } from "@/lib/vob/automation/rules";
 import { inquireSimulatedPayer } from "@/lib/vob/automation/simulated-payer";
@@ -37,7 +41,7 @@ export function evaluateAutomatedEligibility(input: {
     };
   }
 
-  if (input.inquiry.transactionId.trim().length === 0) {
+  if (!isOpaqueTransactionId(input.inquiry.transactionId)) {
     return deniedInquiry();
   }
 

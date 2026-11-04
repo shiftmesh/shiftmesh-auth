@@ -13,21 +13,25 @@ const body = migration.slice(bodyStart, bodyEnd);
 test("worker migration refuses a bypass or login role and grants no organization", () => {
   assert.match(migration, /create role eligibility_worker nologin nobypassrls noinherit/);
   assert.match(migration, /rolbypassrls or rolcanlogin or rolinherit/);
-  assert.match(migration, /eligibility_worker must be NOLOGIN, NOBYPASSRLS, and NOINHERIT/);
+  assert.match(migration, /NOLOGIN NOBYPASSRLS NOINHERIT/);
   assert.doesNotMatch(migration, /insert into app_private\.eligibility_worker_scopes/);
 });
 
-test("worker function is invoker scoped and is not a signed-in user", () => {
-  assert.match(migration, /security invoker/i);
+test("worker function runs as the definer and accepts only the runtime login", () => {
+  assert.match(migration, /security definer/i);
   assert.match(migration, /set search_path = ''/);
-  assert.match(body, /current_user is distinct from 'eligibility_worker'/);
-  assert.match(body, /app_private\.eligibility_worker_scopes/);
+  assert.match(migration, /set row_security = on/);
+  assert.match(migration, /owner to eligibility_worker_definer/);
+  assert.match(body, /session_user is distinct from 'eligibility_worker_runtime'/);
+  assert.match(body, /scope\.worker_role = 'eligibility_worker'/);
+  assert.match(body, /Idempotency key must be an opaque transaction token/);
   assert.doesNotMatch(body, /auth\.uid\(/);
   assert.doesNotMatch(body, /request\.jwt/);
   assert.doesNotMatch(body, /set local role/);
   assert.doesNotMatch(body, /save_vob_eligibility/);
   assert.match(migration, /revoke all on function public\.save_vob_eligibility\(/);
   assert.match(migration, /from eligibility_worker;/);
+  assert.match(migration, /revoke all on schema app_private from eligibility_worker;/);
 });
 
 test("worker execute is limited to the worker role", () => {
@@ -76,7 +80,7 @@ test("duplicate transactions replay before another case update", () => {
   const update = body.indexOf("update public.vob_cases");
   assert.ok(replay > 0);
   assert.ok(replay < update);
-  assert.match(body, /using errcode = 'P0004'/);
+  assert.match(body, /using errcode = '23505'/);
 });
 
 test("audit metadata is allowlisted and evidence keeps the payload out of the audit insert", () => {
@@ -93,16 +97,20 @@ test("audit metadata is allowlisted and evidence keeps the payload out of the au
   assert.match(migration, /security_invoker = true/);
 });
 
-test("worker table grants do not include case creation or queue changes", () => {
+test("table writes belong to the definer and the worker cannot update cases directly", () => {
   assert.match(migration, /grant update \(/);
   assert.match(migration, /eligibility_reference_number/);
   assert.doesNotMatch(migration, /grant insert on public\.vob_cases/);
   assert.doesNotMatch(migration, /grant update on public\.insurance_coverages/);
+  assert.doesNotMatch(migration, /on public\.vob_cases to eligibility_worker;/);
+  assert.doesNotMatch(migration, /on public\.vob_checklist_items to eligibility_worker;/);
   const columnGrant = migration.slice(
     migration.indexOf("grant update ("),
-    migration.indexOf(") on public.vob_cases to eligibility_worker"),
+    migration.indexOf(") on public.vob_cases to eligibility_worker_definer"),
   );
   assert.doesNotMatch(columnGrant, /queue_status/);
   assert.doesNotMatch(columnGrant, /completed_at/);
   assert.match(migration, /to authenticated\nusing \(app_private\.is_operational\(organization_id\)\)/);
+  assert.match(migration, /grant eligibility_worker to eligibility_worker_runtime/);
+  assert.match(migration, /without definer membership/);
 });

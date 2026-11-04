@@ -17,30 +17,42 @@ Accepted findings are verified active or inactive responses that include a verif
 
 The fictional verified active catalog entry uses `Payer portal (demo)`, `2026-11-01`, `Active coverage confirmed - demo`, and `DEMO-ELIG-001`. Those values are stored only because the catalog states them.
 
-## Worker boundary prepared for review
+## Runtime identity
 
-`supabase/migrations/20261103220000_automated_eligibility_worker.sql` is the database boundary. It is not applied.
-
-The migration refuses to run until this role exists outside the migration transaction:
+Three database roles are required. This migration does not create them and does not set a password.
 
 ```sql
+create role eligibility_worker_definer nologin nobypassrls noinherit;
 create role eligibility_worker nologin nobypassrls noinherit;
+create role eligibility_worker_runtime login nobypassrls noinherit;
+grant eligibility_worker to eligibility_worker_runtime;
 ```
 
-`apply_automated_eligibility` is `SECURITY INVOKER` with an empty `search_path`. It requires `current_user` to be `eligibility_worker` and requires a row in `app_private.eligibility_worker_scopes` for the organization. This migration inserts no scope rows. Execute is granted only to `eligibility_worker` and revoked from `public`, `anon`, `authenticated`, and `service_role`. Execute on `save_vob_eligibility` is revoked from `eligibility_worker`.
+`eligibility_worker_runtime` is the unattended connection identity. It is `LOGIN` and `NOINHERIT`, so connecting does not grant worker privileges. The connection is a direct Postgres session, not Supabase Auth, not the publishable key, and not `service_role`. After approval, its password is set outside this repository with `ALTER ROLE ... PASSWORD` from a secret store. The migration contains no password.
 
-The function locks the case in that organization, rejects a closed case before any write, and recomputes the accepted-field rules. Only an accepted result updates eligibility columns and marks the eligibility checklist complete. Retry and human review insert an attempt, evidence, and audit, and leave the case columns unchanged. A repeated transaction returns `replay` before the case update. Evidence is built from the checked columns, not from caller-supplied JSON. The audit insert uses the allowlisted keys. `eligibility_automation_exceptions` is a `security_invoker` view of open cases whose latest attempt is `human_review`, and it does not include the evidence payload.
+The session then runs `SET ROLE eligibility_worker` and calls `apply_automated_eligibility`. Membership has no admin option, so the runtime role cannot grant `eligibility_worker` to anyone else. `authenticated`, `anon`, and `service_role` are not members of it.
 
-The worker grant on `vob_cases` is limited to the eligibility columns. It cannot insert a case or update insurance coverage. Existing `vob_verification_evidence` requires a member id, so automation evidence is a separate append-only table. No server action calls this function.
+`eligibility_worker` has execute on that function only. It has no table privileges and no usage on `app_private`. A direct `UPDATE` of `vob_cases` or `vob_checklist_items` is denied before row level security.
+
+`eligibility_worker_definer` owns the function. The function is `SECURITY DEFINER`, with an empty `search_path` and `row_security = on`. It is `NOLOGIN`. Neither the runtime role nor the worker can `SET ROLE` to it. Its table privileges are the eligibility columns, checklist status, attempt and evidence inserts, and audit insert. Row level security still limits those writes to organizations present in `app_private.eligibility_worker_scopes`. The function also checks that scope and raises `42501` before it reads another organization's case. This migration inserts no scope rows.
+
+The function accepts a session only when `session_user` is `eligibility_worker_runtime`. It does not call `save_vob_eligibility` and does not set a JWT. Execute on the human RPC is revoked from all three worker roles. The human RPC's grant to `authenticated` is unchanged.
+
+A compromised runtime credential can call only the function, and only for organizations that have been granted in the scope table. It cannot read the scope table, update a case directly, assume the definer, or use the signed-in eligibility RPC. Removing or withholding a scope row closes that organization without rotating the credential. Rotating the runtime password closes the connection.
+
+## Evidence, identifiers, and retention
+
+Transaction ids must be opaque ShiftMesh tokens matching `^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`. Email addresses, names, and free text are rejected before a write. The function builds evidence from checked columns. It does not accept a caller JSON payload. Audit metadata remains `source`, `adapter`, `outcome`, and `eligibility_status` when the finding is accepted. Evidence can contain the payer reference and coverage wording for an accepted finding. Operational members of that organization can read attempts and evidence. Schedulers, anonymous clients, and the worker role cannot. Both tables are append-only. The worker cannot delete them. A retention purge is not part of this migration. It needs a later owner-level procedure and a stated retention period. Until then, the rows stay for the life of the database.
 
 ## Decisions awaiting approval
 
-- Create `eligibility_worker` as `NOLOGIN`, `NOBYPASSRLS`, and `NOINHERIT`, then apply the migration. Until that approval, the migration stays unapplied.
+- Create the three roles exactly as written, set the runtime password outside the repository, and apply the migration. Until that approval, nothing is deployed.
 - Grant each organization explicitly in `app_private.eligibility_worker_scopes`. No organization is granted here.
-- Choose the runtime connection that may `SET ROLE eligibility_worker`. This increment does not add one.
+- Choose where the runtime connection string is stored. No server action calls the function yet.
 - Verified inactive coverage is accepted and can complete the eligibility checklist. Pending and unknown statuses cannot.
-- GitHub Actions runs `npm test`, which includes these pure tests and the SQL contract test. It does not execute the worker migration.
+- Set an evidence retention period before production use. This increment does not delete evidence.
+- GitHub Actions runs `npm test`. The local role test uses disposable Supabase and rolls the migration back. Actions does not run that database test.
 
 ## Verification
 
-`src/lib/vob/automation/automation.test.ts` covers the fictional active response, incomplete and rejected responses, retryable timeout, unrecognized policies, pending responses, inactive responses, duplicate transactions, cross-organization denial, and payload sanitizing. `src/lib/vob/automation/worker.contract.test.mjs` reads the unapplied migration. Neither test connects to hosted Supabase.
+`src/lib/vob/automation/automation.test.ts` covers the fictional responses, duplicate transactions, cross-organization denial, and identifier-shaped transaction ids. `src/lib/vob/automation/worker.contract.test.mjs` reads the migration. `src/lib/vob/automation/worker.security.integration.test.mjs` creates the local roles, applies the migration inside a transaction, and rolls it back. It checks privileges, row access, triggers, inactive acceptance, replay, conflicting replay, cross-organization denial, and the human RPC. It does not connect to hosted Supabase.

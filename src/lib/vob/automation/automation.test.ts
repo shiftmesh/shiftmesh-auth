@@ -216,11 +216,14 @@ describe("mapping and evidence sanitizing", () => {
     assert.deepEqual(sanitized, { benefitStatus: "active" });
   });
 
-  it("does not apply a blank transaction id", () => {
-    const result = evaluate({ transactionId: "   " });
-    assert.equal(result.attempt, "not_run");
-    assert.equal(result.updateCase, false);
-    assert.equal(result.decision, null);
+  it("does not apply a blank transaction id or one that can carry an identifier", () => {
+    for (const transactionId of ["   ", "member@example.test", "SM-1001 Jane Doe"]) {
+      const result = evaluate({ transactionId });
+      assert.equal(result.attempt, "not_run");
+      assert.equal(result.updateCase, false);
+      assert.equal(result.decision, null);
+      assert.equal(result.evidence, null);
+    }
   });
 
   it("keeps the accepted fingerprint stable for the same case and decision", () => {

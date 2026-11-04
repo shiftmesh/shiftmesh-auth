@@ -5,6 +5,13 @@ export type AttemptAction =
   | { action: "replay" }
   | { action: "conflict"; reason: "different_case" | "different_result" };
 
+const OPAQUE_TRANSACTION_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+
+/** ShiftMesh-generated token. Free text, email addresses, and subscriber identifiers are rejected. */
+export function isOpaqueTransactionId(value: string) {
+  return OPAQUE_TRANSACTION_ID.test(value);
+}
+
 export function decisionFingerprint(vobCaseId: string, decision: AutomationDecision) {
   const eligibility = decision.outcome === "accepted" ? decision.eligibility : null;
   return [
