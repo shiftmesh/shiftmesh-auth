@@ -44,6 +44,9 @@ function cleanupLocalRoles() {
     drop table if exists public.eligibility_automation_evidence;
     drop table if exists public.eligibility_automation_attempts;
     drop table if exists app_private.eligibility_worker_scopes;
+    drop role if exists eligibility_runtime_orga;
+    drop role if exists eligibility_runtime_orgb;
+    drop role if exists eligibility_runtime_extra;
     drop role if exists eligibility_worker_runtime;
     drop role if exists eligibility_worker;
     drop role if exists eligibility_worker_definer;
@@ -64,8 +67,12 @@ test(
       psql(`
         create role eligibility_worker_definer nologin nobypassrls noinherit;
         create role eligibility_worker nologin nobypassrls noinherit;
-        create role eligibility_worker_runtime login nobypassrls noinherit;
-        grant eligibility_worker to eligibility_worker_runtime;
+        create role eligibility_runtime_orga login nobypassrls noinherit;
+        create role eligibility_runtime_orgb login nobypassrls noinherit;
+        create role eligibility_runtime_extra login nobypassrls noinherit;
+        grant eligibility_worker to eligibility_runtime_orga;
+        grant eligibility_worker to eligibility_runtime_orgb;
+        grant eligibility_worker to eligibility_runtime_extra;
         grant eligibility_worker_definer to postgres;
       `);
       execFileSync("docker", ["cp", MIGRATION, `${DATABASE}:/tmp/phase3c2-worker.sql`]);
@@ -113,6 +120,17 @@ test(
         "cross-org|passed|42501",
         "cross-unchanged|passed|pending",
         "cross-attempts|passed|0",
+        "cross-evidence|passed|0",
+        "orgb-accept|passed|accepted",
+        "orgb-cross|passed|42501",
+        "orgb-cross-attempts|passed|0",
+        "orgb-cross-evidence|passed|0",
+        "revoked-scope|passed|42501",
+        "revoked-scope-attempts|passed|0",
+        "revoked-scope-evidence|passed|0",
+        "revoked-membership|passed|42501",
+        "duplicate-runtime|passed|23505",
+        "second-runtime-same-org|passed|23505",
         "phi-key|passed|23514",
         "closed-case|passed|P0003",
         "closed-unchanged|passed|pending",
@@ -168,7 +186,7 @@ create temp table review_results (
   outcome text not null,
   detail text not null
 );
-grant select, insert on table review_results to eligibility_worker, eligibility_worker_runtime;
+grant select, insert on table review_results to eligibility_worker;
 
 create temp table fixture (
   org_a uuid,
@@ -264,8 +282,10 @@ from public.vob_cases
 where vob_code in ('VOB-9601', 'VOB-9602', 'VOB-9603')
   and organization_id in (select org_a from fixture union all select org_b from fixture);
 
-insert into app_private.eligibility_worker_scopes (worker_role, organization_id)
-select 'eligibility_worker', org_a from fixture;
+insert into app_private.eligibility_worker_scopes (runtime_role, organization_id)
+select 'eligibility_runtime_orga', org_a from fixture
+union all
+select 'eligibility_runtime_orgb', org_b from fixture;
 
 create function pg_temp.case_text(p_case uuid)
 returns text language sql security definer set search_path = '' as $$
@@ -302,6 +322,21 @@ grant execute on function pg_temp.coverage_text(uuid) to eligibility_worker;
 grant execute on function pg_temp.audit_count(uuid) to eligibility_worker;
 grant execute on function pg_temp.audit_has_reference(uuid) to eligibility_worker;
 grant execute on function pg_temp.attempt_count(uuid, text) to eligibility_worker;
+create function pg_temp.evidence_count(p_org uuid, p_key text)
+returns int language sql security definer set search_path = '' as $$
+  select count(*)::int
+  from public.eligibility_automation_evidence evidence
+  where evidence.organization_id = p_org
+    and evidence.payload->>'transaction_id' = p_key;
+$$;
+grant execute on function pg_temp.evidence_count(uuid, text) to eligibility_worker;
+grant execute on function pg_temp.case_text(uuid) to eligibility_runtime_orga, eligibility_runtime_orgb;
+grant execute on function pg_temp.checklist_text(uuid) to eligibility_runtime_orga, eligibility_runtime_orgb;
+grant execute on function pg_temp.coverage_text(uuid) to eligibility_runtime_orga, eligibility_runtime_orgb;
+grant execute on function pg_temp.audit_count(uuid) to eligibility_runtime_orga, eligibility_runtime_orgb;
+grant execute on function pg_temp.audit_has_reference(uuid) to eligibility_runtime_orga, eligibility_runtime_orgb;
+grant execute on function pg_temp.attempt_count(uuid, text) to eligibility_runtime_orga, eligibility_runtime_orgb;
+grant execute on function pg_temp.evidence_count(uuid, text) to eligibility_runtime_orga, eligibility_runtime_orgb;
 create function pg_temp.close_case(p_case uuid)
 returns void language sql security definer set search_path = '' as $$
   update public.vob_cases
@@ -312,8 +347,8 @@ create function pg_temp.remove_checklist(p_case uuid)
 returns void language sql security definer set search_path = '' as $$
   delete from public.vob_checklist_items where vob_case_id = p_case;
 $$;
-grant execute on function pg_temp.close_case(uuid) to eligibility_worker;
-grant execute on function pg_temp.remove_checklist(uuid) to eligibility_worker;
+grant execute on function pg_temp.close_case(uuid) to eligibility_worker, eligibility_runtime_orga, eligibility_runtime_orgb;
+grant execute on function pg_temp.remove_checklist(uuid) to eligibility_worker, eligibility_runtime_orga, eligibility_runtime_orgb;
 create function pg_temp.capture(p_sql text)
 returns text
 language plpgsql
@@ -329,7 +364,7 @@ exception when others then
   return v_state;
 end;
 $$;
-grant execute on function pg_temp.capture(text) to eligibility_worker, eligibility_worker_runtime;
+grant execute on function pg_temp.capture(text) to eligibility_worker, eligibility_runtime_orga, eligibility_runtime_orgb;
 
 do $tests$
 declare
@@ -366,12 +401,12 @@ begin
   insert into review_results
   select 'runtime-execute', 'passed',
          has_function_privilege(
-           'eligibility_worker_runtime',
+           'eligibility_runtime_orga',
            'public.apply_automated_eligibility(uuid,uuid,text,text,text,timestamptz,text,public.eligibility_status,date,date,text,text,text,text)',
            'execute'
          )::text
   where not has_function_privilege(
-    'eligibility_worker_runtime',
+    'eligibility_runtime_orga',
     'public.apply_automated_eligibility(uuid,uuid,text,text,text,timestamptz,text,public.eligibility_status,date,date,text,text,text,text)',
     'execute'
   );
@@ -490,162 +525,202 @@ begin
     insert into review_results values ('append-only', 'passed', v_state);
   end;
 
-  set local session authorization eligibility_worker_runtime;
-  set local role eligibility_worker;
-
-  begin
-    update public.vob_cases set eligibility_status = 'active' where id = v_fixture.case_inactive;
-    insert into review_results values ('direct-update', 'failed', 'update was allowed');
-  exception when others then
-    get stacked diagnostics v_state = returned_sqlstate;
-    insert into review_results values ('direct-update', 'passed', v_state);
-  end;
-  begin
-    update public.vob_checklist_items set status = 'complete' where vob_case_id = v_fixture.case_inactive;
-    insert into review_results values ('checklist-update', 'failed', 'update was allowed');
-  exception when others then
-    get stacked diagnostics v_state = returned_sqlstate;
-    insert into review_results values ('checklist-update', 'passed', v_state);
-  end;
-  begin
-    perform 1 from app_private.eligibility_worker_scopes;
-    insert into review_results values ('scope-read', 'failed', 'read was allowed');
-  exception when others then
-    get stacked diagnostics v_state = returned_sqlstate;
-    insert into review_results values ('scope-read', 'passed', v_state);
-  end;
-  begin
-    set local role eligibility_worker_definer;
-    insert into review_results values ('set-definer', 'failed', 'role change was allowed');
-  exception when others then
-    get stacked diagnostics v_state = returned_sqlstate;
-    insert into review_results values ('set-definer', 'passed', v_state);
-  end;
-  begin
-    perform public.save_vob_eligibility(
-      v_fixture.org_a, v_fixture.case_inactive, 'active', null, null, null, null, null, false
-    );
-    insert into review_results values ('worker-human-rpc', 'failed', 'human rpc was allowed');
-  exception when others then
-    get stacked diagnostics v_state = returned_sqlstate;
-    insert into review_results values ('worker-human-rpc', 'passed', v_state);
-  end;
-
-  reset role;
-  begin
-    perform public.apply_automated_eligibility(
-      v_fixture.org_a, v_fixture.case_inactive, 'txn-norole', 'txn-norole', 'simulated-payer',
-      timestamptz '2026-11-03 18:00:00+00', 'human_review', null, null, null,
-      null, null, null, 'no role'
-    );
-    insert into review_results values ('runtime-without-role', 'failed', 'call was allowed');
-  exception when others then
-    get stacked diagnostics v_state = returned_sqlstate;
-    insert into review_results values ('runtime-without-role', 'passed', v_state);
-  end;
-  set local role eligibility_worker;
-
-  v_result := public.apply_automated_eligibility(
-    v_fixture.org_a, v_fixture.case_inactive, 'txn-inactive-1', 'txn-inactive-1', 'simulated-payer',
-    timestamptz '2026-11-03 18:00:00+00', 'accepted', 'inactive',
-    date '2026-10-01', date '2026-10-31',
-    'Inactive coverage confirmed - demo', 'Payer portal (demo)', 'DEMO-ELIG-INACTIVE',
-    'Payer response was verified and complete'
-  );
-  insert into review_results values ('inactive-accept', 'passed', v_result);
-  insert into review_results values ('inactive-status', 'passed', pg_temp.case_text(v_fixture.case_inactive));
-  insert into review_results values ('inactive-checklist', 'passed', pg_temp.checklist_text(v_fixture.case_inactive));
-  insert into review_results values ('coverage-unchanged', 'passed', pg_temp.coverage_text(v_fixture.coverage_inactive));
-  insert into review_results values (
-    'audit-omits-reference',
-    'passed',
-    (not pg_temp.audit_has_reference(v_fixture.case_inactive))::text
-  );
-
-  v_result := public.apply_automated_eligibility(
-    v_fixture.org_a, v_fixture.case_inactive, 'txn-inactive-1', 'txn-inactive-1', 'simulated-payer',
-    timestamptz '2026-11-03 18:00:00+00', 'accepted', 'inactive',
-    date '2026-10-01', date '2026-10-31',
-    'Inactive coverage confirmed - demo', 'Payer portal (demo)', 'DEMO-ELIG-INACTIVE',
-    'Payer response was verified and complete'
-  );
-  insert into review_results values ('replay', 'passed', v_result);
-  insert into review_results values ('audit-once', 'passed', pg_temp.audit_count(v_fixture.case_inactive)::text);
-  insert into review_results values ('attempt-once', 'passed', pg_temp.attempt_count(v_fixture.org_a, 'txn-inactive-1')::text);
-
-  insert into review_results values (
-    'conflict',
-    'passed',
-    pg_temp.capture(format(
-      'select public.apply_automated_eligibility(%L::uuid, %L::uuid, %L, %L, %L, timestamptz %L, %L, null, null, null, null, null, null, %L)',
-      v_fixture.org_a, v_fixture.case_conflict, 'txn-inactive-1', 'txn-inactive-1',
-      'simulated-payer', '2026-11-03 18:00:00+00', 'human_review', 'different case'
-    ))
-  );
-  insert into review_results values ('conflict-unchanged', 'passed', pg_temp.case_text(v_fixture.case_conflict));
-  perform pg_temp.close_case(v_fixture.case_conflict);
-  insert into review_results values (
-    'closed-case',
-    'passed',
-    pg_temp.capture(format(
-      'select public.apply_automated_eligibility(%L::uuid, %L::uuid, %L, %L, %L, timestamptz %L, %L, %L::public.eligibility_status, date %L, null, %L, %L, %L, %L)',
-      v_fixture.org_a, v_fixture.case_conflict, 'txn-closed-1', 'txn-closed-1',
-      'simulated-payer', '2026-11-03 18:00:00+00', 'accepted', 'inactive', '2026-10-01',
-      'Inactive coverage confirmed - demo', 'Payer portal (demo)', 'DEMO-ELIG-CLOSED',
-      'closed case'
-    ))
-  );
-  insert into review_results values ('closed-unchanged', 'passed', pg_temp.case_text(v_fixture.case_conflict));
-  insert into review_results values ('closed-attempts', 'passed', pg_temp.attempt_count(v_fixture.org_a, 'txn-closed-1')::text);
-  perform pg_temp.remove_checklist(v_fixture.case_human);
-  insert into review_results values (
-    'rollback-missing-checklist',
-    'passed',
-    pg_temp.capture(format(
-      'select public.apply_automated_eligibility(%L::uuid, %L::uuid, %L, %L, %L, timestamptz %L, %L, %L::public.eligibility_status, date %L, null, %L, %L, %L, %L)',
-      v_fixture.org_a, v_fixture.case_human, 'txn-rollback-1', 'txn-rollback-1',
-      'simulated-payer', '2026-11-03 18:00:00+00', 'accepted', 'active', '2026-11-01',
-      'Active coverage confirmed - demo', 'Payer portal (demo)', 'DEMO-ELIG-ROLLBACK',
-      'missing checklist rolls back'
-    ))
-  );
-  insert into review_results values ('rollback-case-unchanged', 'passed', pg_temp.case_text(v_fixture.case_human));
-  insert into review_results values ('rollback-attempts', 'passed', pg_temp.attempt_count(v_fixture.org_a, 'txn-rollback-1')::text);
-  insert into review_results values (
-    'invalid-adapter',
-    'passed',
-    pg_temp.capture(format(
-      'select public.apply_automated_eligibility(%L::uuid, %L::uuid, %L, %L, %L, timestamptz %L, %L, null, null, null, null, null, null, %L)',
-      v_fixture.org_a, v_fixture.case_inactive, 'txn-bad-adapter', 'txn-bad-adapter',
-      'real-payer', '2026-11-03 18:00:00+00', 'human_review', 'invalid adapter'
-    ))
-  );
-
-  insert into review_results values (
-    'cross-org',
-    'passed',
-    pg_temp.capture(format(
-      'select public.apply_automated_eligibility(%L::uuid, %L::uuid, %L, %L, %L, timestamptz %L, %L, %L::public.eligibility_status, date %L, null, %L, %L, %L, %L)',
-      v_fixture.org_b, v_fixture.case_cross, 'txn-cross-1', 'txn-cross-1',
-      'simulated-payer', '2026-11-03 18:00:00+00', 'accepted', 'active', '2026-11-01',
-      'should not store', 'Payer portal (demo)', 'SHOULD-NOT-STORE', 'cross organization'
-    ))
-  );
-  insert into review_results values ('cross-unchanged', 'passed', pg_temp.case_text(v_fixture.case_cross));
-  insert into review_results values ('cross-attempts', 'passed', pg_temp.attempt_count(v_fixture.org_b, 'txn-cross-1')::text);
-
-  insert into review_results values (
-    'phi-key',
-    'passed',
-    pg_temp.capture(format(
-      'select public.apply_automated_eligibility(%L::uuid, %L::uuid, %L, %L, %L, timestamptz %L, %L, null, null, null, null, null, null, %L)',
-      v_fixture.org_a, v_fixture.case_inactive, 'member@example.test', 'member@example.test',
-      'simulated-payer', '2026-11-03 18:00:00+00', 'human_review', 'identifier shaped token'
-    ))
-  );
-
 end;
 $tests$;
+
+select
+  org_a::text as org_a,
+  org_b::text as org_b,
+  case_inactive::text as case_inactive,
+  case_conflict::text as case_conflict,
+  case_human::text as case_human,
+  case_cross::text as case_cross,
+  coverage_inactive::text as coverage_inactive
+from fixture \gset
+
+savepoint runtime_a;
+set local session authorization eligibility_runtime_orga;
+set local role eligibility_worker;
+select pg_temp.capture('update public.vob_cases set eligibility_status = ''active''') as direct_update \gset
+select pg_temp.capture('update public.vob_checklist_items set status = ''complete''') as checklist_update \gset
+select pg_temp.capture('select 1 from app_private.eligibility_worker_scopes') as scope_read \gset
+select pg_temp.capture('set role eligibility_worker_definer') as set_definer \gset
+select pg_temp.capture('select public.save_vob_eligibility(null, null, ''active'', null, null, null, null, null, false)') as worker_human_rpc \gset
+reset role;
+select pg_temp.capture($q$select public.apply_automated_eligibility(null, null, 'txn-norole', 'txn-norole', 'simulated-payer', timestamptz '2026-11-03 18:00:00+00', 'human_review', null, null, null, null, null, null, 'no role')$q$) as runtime_without_role \gset
+set local role eligibility_worker;
+select public.apply_automated_eligibility(
+  :'org_a'::uuid, :'case_inactive'::uuid, 'txn-inactive-1', 'txn-inactive-1', 'simulated-payer',
+  timestamptz '2026-11-03 18:00:00+00', 'accepted', 'inactive',
+  date '2026-10-01', date '2026-10-31',
+  'Inactive coverage confirmed - demo', 'Payer portal (demo)', 'DEMO-ELIG-INACTIVE',
+  'Payer response was verified and complete'
+) as inactive_accept \gset
+select pg_temp.case_text(:'case_inactive'::uuid) as inactive_status \gset
+select pg_temp.checklist_text(:'case_inactive'::uuid) as inactive_checklist \gset
+select pg_temp.coverage_text(:'coverage_inactive'::uuid) as coverage_unchanged \gset
+select (not pg_temp.audit_has_reference(:'case_inactive'::uuid))::text as audit_omits_reference \gset
+select public.apply_automated_eligibility(
+  :'org_a'::uuid, :'case_inactive'::uuid, 'txn-inactive-1', 'txn-inactive-1', 'simulated-payer',
+  timestamptz '2026-11-03 18:00:00+00', 'accepted', 'inactive',
+  date '2026-10-01', date '2026-10-31',
+  'Inactive coverage confirmed - demo', 'Payer portal (demo)', 'DEMO-ELIG-INACTIVE',
+  'Payer response was verified and complete'
+) as replay \gset
+select pg_temp.audit_count(:'case_inactive'::uuid)::text as audit_once \gset
+select pg_temp.attempt_count(:'org_a'::uuid, 'txn-inactive-1')::text as attempt_once \gset
+select pg_temp.capture(format(
+  'select public.apply_automated_eligibility(%L::uuid, %L::uuid, %L, %L, %L, timestamptz %L, %L, null, null, null, null, null, null, %L)',
+  :'org_a'::uuid, :'case_conflict'::uuid, 'txn-inactive-1', 'txn-inactive-1',
+  'simulated-payer', '2026-11-03 18:00:00+00', 'human_review', 'different case'
+)) as conflict \gset
+select pg_temp.case_text(:'case_conflict'::uuid) as conflict_unchanged \gset
+select pg_temp.close_case(:'case_conflict'::uuid);
+select pg_temp.capture(format(
+  'select public.apply_automated_eligibility(%L::uuid, %L::uuid, %L, %L, %L, timestamptz %L, %L, %L::public.eligibility_status, date %L, null, %L, %L, %L, %L)',
+  :'org_a'::uuid, :'case_conflict'::uuid, 'txn-closed-1', 'txn-closed-1',
+  'simulated-payer', '2026-11-03 18:00:00+00', 'accepted', 'inactive', '2026-10-01',
+  'Inactive coverage confirmed - demo', 'Payer portal (demo)', 'DEMO-ELIG-CLOSED', 'closed case'
+)) as closed_case \gset
+select pg_temp.case_text(:'case_conflict'::uuid) as closed_unchanged \gset
+select pg_temp.attempt_count(:'org_a'::uuid, 'txn-closed-1')::text as closed_attempts \gset
+select pg_temp.remove_checklist(:'case_human'::uuid);
+select pg_temp.capture(format(
+  'select public.apply_automated_eligibility(%L::uuid, %L::uuid, %L, %L, %L, timestamptz %L, %L, %L::public.eligibility_status, date %L, null, %L, %L, %L, %L)',
+  :'org_a'::uuid, :'case_human'::uuid, 'txn-rollback-1', 'txn-rollback-1',
+  'simulated-payer', '2026-11-03 18:00:00+00', 'accepted', 'active', '2026-11-01',
+  'Active coverage confirmed - demo', 'Payer portal (demo)', 'DEMO-ELIG-ROLLBACK',
+  'missing checklist rolls back'
+)) as rollback_missing_checklist \gset
+select pg_temp.case_text(:'case_human'::uuid) as rollback_case_unchanged \gset
+select pg_temp.attempt_count(:'org_a'::uuid, 'txn-rollback-1')::text as rollback_attempts \gset
+select pg_temp.capture(format(
+  'select public.apply_automated_eligibility(%L::uuid, %L::uuid, %L, %L, %L, timestamptz %L, %L, null, null, null, null, null, null, %L)',
+  :'org_a'::uuid, :'case_inactive'::uuid, 'txn-bad-adapter', 'txn-bad-adapter',
+  'real-payer', '2026-11-03 18:00:00+00', 'human_review', 'invalid adapter'
+)) as invalid_adapter \gset
+select pg_temp.capture(format(
+  'select public.apply_automated_eligibility(%L::uuid, %L::uuid, %L, %L, %L, timestamptz %L, %L, %L::public.eligibility_status, date %L, null, %L, %L, %L, %L)',
+  :'org_b'::uuid, :'case_cross'::uuid, 'txn-cross-1', 'txn-cross-1',
+  'simulated-payer', '2026-11-03 18:00:00+00', 'accepted', 'active', '2026-11-01',
+  'should not store', 'Payer portal (demo)', 'SHOULD-NOT-STORE', 'cross organization'
+)) as cross_org \gset
+select pg_temp.case_text(:'case_cross'::uuid) as cross_unchanged \gset
+select pg_temp.attempt_count(:'org_b'::uuid, 'txn-cross-1')::text as cross_attempts \gset
+select pg_temp.evidence_count(:'org_b'::uuid, 'txn-cross-1')::text as cross_evidence \gset
+select pg_temp.capture(format(
+  'select public.apply_automated_eligibility(%L::uuid, %L::uuid, %L, %L, %L, timestamptz %L, %L, null, null, null, null, null, null, %L)',
+  :'org_a'::uuid, :'case_inactive'::uuid, 'member@example.test', 'member@example.test',
+  'simulated-payer', '2026-11-03 18:00:00+00', 'human_review', 'identifier shaped token'
+)) as phi_key \gset
+rollback to savepoint runtime_a;
+
+savepoint runtime_b;
+set local session authorization eligibility_runtime_orgb;
+set local role eligibility_worker;
+select public.apply_automated_eligibility(
+  :'org_b'::uuid, :'case_cross'::uuid, 'txn-orgb-1', 'txn-orgb-1', 'simulated-payer',
+  timestamptz '2026-11-03 18:00:00+00', 'accepted', 'active',
+  date '2026-11-01', null,
+  'Active coverage confirmed - demo', 'Payer portal (demo)', 'DEMO-ELIG-ORGB',
+  'Organization B verified response'
+) as orgb_accept \gset
+select pg_temp.capture(format(
+  'select public.apply_automated_eligibility(%L::uuid, %L::uuid, %L, %L, %L, timestamptz %L, %L, %L::public.eligibility_status, date %L, null, %L, %L, %L, %L)',
+  :'org_a'::uuid, :'case_inactive'::uuid, 'txn-orgb-cross', 'txn-orgb-cross',
+  'simulated-payer', '2026-11-03 18:00:00+00', 'accepted', 'active', '2026-11-01',
+  'should not store', 'Payer portal (demo)', 'SHOULD-NOT-STORE', 'organization B crossing'
+)) as orgb_cross \gset
+select pg_temp.attempt_count(:'org_a'::uuid, 'txn-orgb-cross')::text as orgb_cross_attempts \gset
+select pg_temp.evidence_count(:'org_a'::uuid, 'txn-orgb-cross')::text as orgb_cross_evidence \gset
+rollback to savepoint runtime_b;
+
+insert into review_results values
+  ('direct-update', 'passed', :'direct_update'),
+  ('checklist-update', 'passed', :'checklist_update'),
+  ('scope-read', 'passed', :'scope_read'),
+  ('set-definer', 'passed', :'set_definer'),
+  ('worker-human-rpc', 'passed', :'worker_human_rpc'),
+  ('runtime-without-role', 'passed', :'runtime_without_role'),
+  ('inactive-accept', 'passed', :'inactive_accept'),
+  ('inactive-status', 'passed', :'inactive_status'),
+  ('inactive-checklist', 'passed', :'inactive_checklist'),
+  ('coverage-unchanged', 'passed', :'coverage_unchanged'),
+  ('audit-omits-reference', 'passed', :'audit_omits_reference'),
+  ('replay', 'passed', :'replay'),
+  ('audit-once', 'passed', :'audit_once'),
+  ('attempt-once', 'passed', :'attempt_once'),
+  ('conflict', 'passed', :'conflict'),
+  ('conflict-unchanged', 'passed', :'conflict_unchanged'),
+  ('closed-case', 'passed', :'closed_case'),
+  ('closed-unchanged', 'passed', :'closed_unchanged'),
+  ('closed-attempts', 'passed', :'closed_attempts'),
+  ('rollback-missing-checklist', 'passed', :'rollback_missing_checklist'),
+  ('rollback-case-unchanged', 'passed', :'rollback_case_unchanged'),
+  ('rollback-attempts', 'passed', :'rollback_attempts'),
+  ('invalid-adapter', 'passed', :'invalid_adapter'),
+  ('cross-org', 'passed', :'cross_org'),
+  ('cross-unchanged', 'passed', :'cross_unchanged'),
+  ('cross-attempts', 'passed', :'cross_attempts'),
+  ('cross-evidence', 'passed', :'cross_evidence'),
+  ('phi-key', 'passed', :'phi_key'),
+  ('orgb-accept', 'passed', :'orgb_accept'),
+  ('orgb-cross', 'passed', :'orgb_cross'),
+  ('orgb-cross-attempts', 'passed', :'orgb_cross_attempts'),
+  ('orgb-cross-evidence', 'passed', :'orgb_cross_evidence');
+
+do $uniqueness$
+declare
+  v_state text;
+  v_org_a uuid;
+  v_org_b uuid;
+begin
+  select org_a, org_b into v_org_a, v_org_b from fixture;
+  begin
+    insert into app_private.eligibility_worker_scopes (runtime_role, organization_id)
+    values ('eligibility_runtime_orga', v_org_b);
+    insert into review_results values ('duplicate-runtime', 'failed', 'second organization was accepted');
+  exception when unique_violation then
+    get stacked diagnostics v_state = returned_sqlstate;
+    insert into review_results values ('duplicate-runtime', 'passed', v_state);
+  end;
+  begin
+    insert into app_private.eligibility_worker_scopes (runtime_role, organization_id)
+    values ('eligibility_runtime_extra', v_org_a);
+    insert into review_results values ('second-runtime-same-org', 'failed', 'second runtime was accepted');
+  exception when unique_violation then
+    get stacked diagnostics v_state = returned_sqlstate;
+    insert into review_results values ('second-runtime-same-org', 'passed', v_state);
+  end;
+end;
+$uniqueness$;
+
+delete from app_private.eligibility_worker_scopes where runtime_role = 'eligibility_runtime_orga';
+savepoint revoked_scope;
+set local session authorization eligibility_runtime_orga;
+set local role eligibility_worker;
+select pg_temp.capture(format(
+  'select public.apply_automated_eligibility(%L::uuid, %L::uuid, %L, %L, %L, timestamptz %L, %L, %L::public.eligibility_status, date %L, null, %L, %L, %L, %L)',
+  :'org_a'::uuid, :'case_inactive'::uuid, 'txn-revoked-scope', 'txn-revoked-scope',
+  'simulated-payer', '2026-11-03 18:00:00+00', 'accepted', 'inactive', '2026-10-01',
+  'Inactive coverage confirmed - demo', 'Payer portal (demo)', 'DEMO-ELIG-REVOKED',
+  'revoked scope'
+)) as revoked_scope \gset
+select pg_temp.attempt_count(:'org_a'::uuid, 'txn-revoked-scope')::text as revoked_scope_attempts \gset
+select pg_temp.evidence_count(:'org_a'::uuid, 'txn-revoked-scope')::text as revoked_scope_evidence \gset
+rollback to savepoint revoked_scope;
+insert into review_results values
+  ('revoked-scope', 'passed', :'revoked_scope'),
+  ('revoked-scope-attempts', 'passed', :'revoked_scope_attempts'),
+  ('revoked-scope-evidence', 'passed', :'revoked_scope_evidence');
+
+revoke eligibility_worker from eligibility_runtime_orgb;
+savepoint revoked_membership;
+set local session authorization eligibility_runtime_orgb;
+select pg_temp.capture('set role eligibility_worker') as revoked_membership \gset
+rollback to savepoint revoked_membership;
+insert into review_results values ('revoked-membership', 'passed', :'revoked_membership');
+
 
 select check_name, outcome, detail from review_results order by check_name;
 rollback;

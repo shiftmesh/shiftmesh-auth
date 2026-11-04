@@ -24,26 +24,35 @@ Three database roles are required. This migration does not create them and does 
 ```sql
 create role eligibility_worker_definer nologin nobypassrls noinherit;
 create role eligibility_worker nologin nobypassrls noinherit;
-create role eligibility_worker_runtime login nobypassrls noinherit;
-grant eligibility_worker to eligibility_worker_runtime;
 grant eligibility_worker_definer to postgres;
 ```
 
-`eligibility_worker_runtime` is the unattended connection identity. It is `LOGIN` and `NOINHERIT`, so connecting does not grant worker privileges. ShiftMesh Auth Dev reaches Postgres through the IPv4 session pooler `aws-0-us-east-1.pooler.supabase.com:5432`. The direct host `db.wwevkmvazkdhjzspfnrq.supabase.co` is IPv6-only. A custom role uses the pooler username `eligibility_worker_runtime.wwevkmvazkdhjzspfnrq` on port 5432, where `SET ROLE` lasts for the session. Port 6543 is transaction mode and drops `SET ROLE` between transactions, so it cannot be used. The connection is not Supabase Auth, not the publishable key, and not `service_role`. After approval, its password is set outside this repository with `ALTER ROLE ... PASSWORD` from a secret store. The migration contains no password.
+Each organization is onboarded later with its own login. The application function does not change:
 
-Hosted migrations run as `postgres`, which is not a superuser. Postgres must be a member of `eligibility_worker_definer` before the migration, and the definer needs `USAGE` and `CREATE` on schema `public`, or `ALTER FUNCTION ... OWNER` fails. The migration grants that schema privilege and then revokes the admin option from `postgres`. Membership remains so ownership stays valid. The runtime role is not a member of the definer.
+```sql
+create role eligibility_runtime_example login nobypassrls noinherit;
+grant eligibility_worker to eligibility_runtime_example;
+insert into app_private.eligibility_worker_scopes (runtime_role, organization_id)
+values ('eligibility_runtime_example', '<organization uuid>');
+```
+
+`runtime_role` is the primary key and `organization_id` is unique, so one login maps to one organization and one organization has one login. A trigger rejects a runtime that is not `LOGIN`, `NOINHERIT`, and `NOBYPASSRLS`, or that can assume the definer. The function accepts a call only when `session_user` is the runtime mapped to the supplied organization. A caller-supplied organization id is not enough.
+
+ShiftMesh Auth Dev reaches Postgres through the IPv4 session pooler `aws-0-us-east-1.pooler.supabase.com:5432`. The direct host is IPv6-only. The pooler username is `eligibility_runtime_<org>.wwevkmvazkdhjzspfnrq`. `SET ROLE eligibility_worker` lasts for that session. Port 6543 drops `SET ROLE` between transactions and must not be used. The password is set with `ALTER ROLE ... PASSWORD` from a secret manager. It is not stored in Git, `.env.local`, GitHub Actions, or this migration.
+
+Rotation replaces that organization's password, updates its secret, and restarts only that organization's worker. Revocation deletes the scope row, which fails the next call, and sets the role to `NOLOGIN` so new sessions cannot connect. Existing sessions should be terminated by the database operator. The other organizations keep their own roles and passwords.
+
+Hosted migrations run as `postgres`, which is not a superuser. Postgres must be a member of `eligibility_worker_definer` before the migration, and the definer needs `USAGE` and `CREATE` on schema `public`, or `ALTER FUNCTION ... OWNER` fails. The migration grants that schema privilege and then revokes the admin option from `postgres`. The runtime roles are not members of the definer.
 
 The session then runs `SET ROLE eligibility_worker` and calls `apply_automated_eligibility`. Membership has no admin option, so the runtime role cannot grant `eligibility_worker` to anyone else. `authenticated`, `anon`, and `service_role` are not members of it.
 
 `eligibility_worker` has execute on that function only. It has no table privileges and no usage on `app_private`. A direct `UPDATE` of `vob_cases` or `vob_checklist_items` is denied before row level security.
 
-`eligibility_worker_definer` owns the function. The function is `SECURITY DEFINER`, with an empty `search_path` and `row_security = on`. It is `NOLOGIN`. Neither the runtime role nor the worker can `SET ROLE` to it. Its table privileges are the eligibility columns, checklist status, attempt and evidence inserts, and audit insert. Row level security still limits those writes to organizations present in `app_private.eligibility_worker_scopes`. The function also checks that scope and raises `42501` before it reads another organization's case. This migration inserts no scope rows.
+`eligibility_worker_definer` owns the function. The function is `SECURITY DEFINER`, with an empty `search_path` and `row_security = on`. It is `NOLOGIN`. Neither a runtime role nor the worker can `SET ROLE` to it. Its table privileges are the eligibility columns, checklist status, attempt and evidence inserts, and audit insert. Row level security allows the definer to touch only the organization mapped to the current `session_user`. The function checks that same mapping and raises `42501` before it reads another organization's case. This migration inserts no scope rows.
 
-The function accepts a session only when `session_user` is `eligibility_worker_runtime`. It does not call `save_vob_eligibility` and does not set a JWT. Execute on the human RPC is revoked from all three worker roles. The human RPC's grant to `authenticated` is unchanged.
+The function does not call `save_vob_eligibility` and does not set a JWT. Execute on the human RPC is revoked from the worker and the definer. The human RPC's grant to `authenticated` is unchanged.
 
-A compromised runtime credential can call only the function, and only for organizations that have been granted in the scope table. It cannot read the scope table, update a case directly, assume the definer, or use the signed-in eligibility RPC. Removing or withholding a scope row closes that organization without rotating the credential. Rotating the runtime password closes the connection.
-
-The scope table currently allows one shared `eligibility_worker` identity to hold many organizations. One password would then be able to act in every scoped organization. That does not meet tenant isolation. Before more than one organization is enabled, each login must map to exactly one organization, with a unique constraint on the runtime role in the scope table.
+A compromised runtime password can call the function only for its one mapped organization. It cannot read the scope table, update a case directly, assume the definer, use another organization's id, or use the signed-in eligibility RPC. Adding an organization is a new role, one scope row, and one secret. It does not require an application release or a new table grant.
 
 ## Evidence, identifiers, and retention
 
@@ -51,13 +60,13 @@ Transaction ids must be opaque ShiftMesh tokens matching `^[A-Za-z0-9][A-Za-z0-9
 
 ## Decisions awaiting approval
 
-- Create the three roles exactly as written, set the runtime password outside the repository, and apply the migration. Until that approval, nothing is deployed.
-- Grant each organization explicitly in `app_private.eligibility_worker_scopes`. No organization is granted here.
-- Choose where the runtime connection string is stored. No server action calls the function yet.
+- Create the worker and definer roles, apply the migration, and leave the scope table empty until an organization is approved. Until that approval, nothing is deployed.
+- For each organization, create one `eligibility_runtime_<org>` login, grant only `eligibility_worker`, insert one scope row, and store that password separately.
+- Choose the secret manager for those per-organization session-pooler URLs. No server action calls the function yet.
 - Verified inactive coverage is accepted and can complete the eligibility checklist. Pending and unknown statuses cannot.
 - Set an evidence retention period before production use. This increment does not delete evidence.
 - GitHub Actions runs `npm test`. The local role test uses disposable Supabase and rolls the migration back. Actions does not run that database test.
 
 ## Verification
 
-`src/lib/vob/automation/automation.test.ts` covers the fictional responses, duplicate transactions, cross-organization denial, and identifier-shaped transaction ids. `src/lib/vob/automation/worker.contract.test.mjs` reads the migration. `src/lib/vob/automation/worker.security.integration.test.mjs` creates the local roles, applies the migration inside a transaction, and rolls it back. It checks privileges, row access, triggers, inactive acceptance, replay, conflicting replay, cross-organization denial, and the human RPC. It does not connect to hosted Supabase.
+`src/lib/vob/automation/automation.test.ts` covers the fictional responses, duplicate transactions, cross-organization denial, and identifier-shaped transaction ids. `src/lib/vob/automation/worker.contract.test.mjs` reads the migration. `src/lib/vob/automation/worker.security.integration.test.mjs` creates two fictional runtime logins, applies the migration inside a transaction, and rolls it back. Each login processes only its own organization. Cross-organization calls store no attempts or evidence. The test also covers a missing scope, revoked worker membership, a second organization for the same login, replay, conflicting replay, closed cases, rollback, and the human RPC. It does not connect to hosted Supabase.

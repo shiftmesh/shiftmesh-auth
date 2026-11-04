@@ -14,7 +14,7 @@ test("worker migration refuses a bypass or login role and grants no organization
   assert.match(migration, /create role eligibility_worker nologin nobypassrls noinherit/);
   assert.match(migration, /rolbypassrls or rolcanlogin or rolinherit/);
   assert.match(migration, /NOLOGIN NOBYPASSRLS NOINHERIT/);
-  assert.doesNotMatch(migration, /insert into app_private\.eligibility_worker_scopes/);
+  assert.doesNotMatch(migration.replace(/--.*$/gm, ""), /insert into app_private\.eligibility_worker_scopes/);
 });
 
 test("worker function runs as the definer and accepts only the runtime login", () => {
@@ -22,8 +22,10 @@ test("worker function runs as the definer and accepts only the runtime login", (
   assert.match(migration, /set search_path = ''/);
   assert.match(migration, /set row_security = on/);
   assert.match(migration, /owner to eligibility_worker_definer/);
-  assert.match(body, /session_user is distinct from 'eligibility_worker_runtime'/);
-  assert.match(body, /scope\.worker_role = 'eligibility_worker'/);
+  assert.match(body, /scope\.runtime_role = session_user::text/);
+  assert.match(migration, /runtime_role text primary key/);
+  assert.match(migration, /organization_id uuid not null unique/);
+  assert.match(migration, /Eligibility runtime must be LOGIN, NOINHERIT, and NOBYPASSRLS/);
   assert.match(body, /Idempotency key must be an opaque transaction token/);
   assert.doesNotMatch(body, /auth\.uid\(/);
   assert.doesNotMatch(body, /request\.jwt/);
@@ -111,7 +113,7 @@ test("table writes belong to the definer and the worker cannot update cases dire
   assert.doesNotMatch(columnGrant, /queue_status/);
   assert.doesNotMatch(columnGrant, /completed_at/);
   assert.match(migration, /to authenticated\nusing \(app_private\.is_operational\(organization_id\)\)/);
-  assert.match(migration, /grant eligibility_worker to eligibility_worker_runtime/);
+  assert.match(migration, /grant eligibility_worker to eligibility_runtime_<org>/);
   assert.match(migration, /postgres must be a member of eligibility_worker_definer/);
   assert.match(migration, /grant usage, create on schema public to eligibility_worker_definer/);
   assert.match(migration, /revoke admin option for eligibility_worker_definer from postgres/);

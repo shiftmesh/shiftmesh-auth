@@ -4,11 +4,13 @@
 -- outside a transaction, with no passwords in this file:
 --   create role eligibility_worker_definer nologin nobypassrls noinherit;
 --   create role eligibility_worker nologin nobypassrls noinherit;
---   create role eligibility_worker_runtime login nobypassrls noinherit;
---   grant eligibility_worker to eligibility_worker_runtime;
 --   grant eligibility_worker_definer to postgres;
--- The runtime role is the only login. It must SET ROLE eligibility_worker.
--- It is not a member of the definer, and it receives no admin option.
+-- Each organization later gets its own login, outside this migration:
+--   create role eligibility_runtime_<org> login nobypassrls noinherit;
+--   grant eligibility_worker to eligibility_runtime_<org>;
+--   insert into app_private.eligibility_worker_scopes (runtime_role, organization_id)
+--   values ('eligibility_runtime_<org>', '<organization uuid>');
+-- The runtime must SET ROLE eligibility_worker. It is not a member of the definer.
 -- No organization is granted in this migration.
 -- The function does not call save_vob_eligibility and does not set a JWT.
 
@@ -19,51 +21,78 @@ begin
     from pg_catalog.pg_roles
     where rolname in ('eligibility_worker', 'eligibility_worker_definer')
       and (rolbypassrls or rolcanlogin or rolinherit)
-  ) or exists (
-    select 1
-    from pg_catalog.pg_roles
-    where rolname = 'eligibility_worker_runtime'
-      and (rolbypassrls or rolinherit or not rolcanlogin)
   ) or not exists (
     select 1 from pg_catalog.pg_roles where rolname = 'eligibility_worker'
   ) or not exists (
     select 1 from pg_catalog.pg_roles where rolname = 'eligibility_worker_definer'
-  ) or not exists (
-    select 1 from pg_catalog.pg_roles where rolname = 'eligibility_worker_runtime'
   ) then
-    raise exception 'Create eligibility_worker and eligibility_worker_definer as NOLOGIN NOBYPASSRLS NOINHERIT, and eligibility_worker_runtime as LOGIN NOBYPASSRLS NOINHERIT'
+    raise exception 'Create eligibility_worker and eligibility_worker_definer as NOLOGIN NOBYPASSRLS NOINHERIT'
       using errcode = '42501';
   end if;
-  if not pg_catalog.pg_has_role('eligibility_worker_runtime', 'eligibility_worker', 'member')
-     or pg_catalog.pg_has_role('eligibility_worker_runtime', 'eligibility_worker_definer', 'member')
-     or pg_catalog.pg_has_role('eligibility_worker', 'eligibility_worker_definer', 'member')
+  if pg_catalog.pg_has_role('eligibility_worker', 'eligibility_worker_definer', 'member')
      or pg_catalog.pg_has_role('authenticated', 'eligibility_worker', 'member')
      or pg_catalog.pg_has_role('anon', 'eligibility_worker', 'member')
      or pg_catalog.pg_has_role('service_role', 'eligibility_worker', 'member')
      or not pg_catalog.pg_has_role('postgres', 'eligibility_worker_definer', 'member') then
-    raise exception 'Only eligibility_worker_runtime may be a member of eligibility_worker. postgres must be a member of eligibility_worker_definer so this migration can assign function ownership.'
-      using errcode = '42501';
-  end if;
-  if exists (
-    select 1
-    from pg_catalog.pg_auth_members membership
-    where membership.roleid = 'eligibility_worker'::pg_catalog.regrole
-      and membership.member = 'eligibility_worker_runtime'::pg_catalog.regrole
-      and membership.admin_option
-  ) then
-    raise exception 'eligibility_worker_runtime must not administer eligibility_worker'
+    raise exception 'postgres must be a member of eligibility_worker_definer so this migration can assign function ownership. authenticated, anon, and service_role must not be members of eligibility_worker.'
       using errcode = '42501';
   end if;
 end;
 $worker_role$;
 
 create table app_private.eligibility_worker_scopes (
-  worker_role text not null,
-  organization_id uuid not null references public.organizations (id) on delete restrict,
+  runtime_role text primary key,
+  organization_id uuid not null unique references public.organizations (id) on delete restrict,
   created_at timestamptz not null default pg_catalog.now(),
-  primary key (worker_role, organization_id),
-  constraint eligibility_worker_scopes_role_check check (worker_role = 'eligibility_worker')
+  constraint eligibility_worker_scopes_role_name check (
+    runtime_role ~ '^eligibility_runtime_[a-z0-9_]+$'
+  )
 );
+
+create function app_private.assert_eligibility_runtime_scope()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $assert_runtime$
+declare
+  v_role pg_catalog.pg_roles;
+begin
+  select * into v_role
+  from pg_catalog.pg_roles
+  where rolname = new.runtime_role;
+  if not found
+     or not v_role.rolcanlogin
+     or v_role.rolinherit
+     or v_role.rolbypassrls
+     or v_role.rolsuper then
+    raise exception 'Eligibility runtime must be LOGIN, NOINHERIT, and NOBYPASSRLS'
+      using errcode = '42501';
+  end if;
+  if not pg_catalog.pg_has_role(new.runtime_role, 'eligibility_worker', 'member')
+     or pg_catalog.pg_has_role(new.runtime_role, 'eligibility_worker_definer', 'member') then
+    raise exception 'Eligibility runtime must be a member of eligibility_worker and not the definer'
+      using errcode = '42501';
+  end if;
+  if exists (
+    select 1
+    from pg_catalog.pg_auth_members membership
+    where membership.roleid = 'eligibility_worker'::pg_catalog.regrole
+      and membership.member = v_role.oid
+      and membership.admin_option
+  ) then
+    raise exception 'Eligibility runtime must not administer eligibility_worker'
+      using errcode = '42501';
+  end if;
+  return new;
+end;
+$assert_runtime$;
+
+revoke all on function app_private.assert_eligibility_runtime_scope() from public;
+
+create trigger eligibility_worker_scopes_assert_runtime
+before insert or update on app_private.eligibility_worker_scopes
+for each row execute function app_private.assert_eligibility_runtime_scope();
 
 alter table app_private.eligibility_worker_scopes enable row level security;
 
@@ -172,14 +201,10 @@ declare
   v_attempt_id uuid;
   v_audit_status text;
 begin
-  if session_user is distinct from 'eligibility_worker_runtime' then
-    raise exception 'Eligibility worker runtime required' using errcode = '42501';
-  end if;
-
   if not exists (
     select 1
     from app_private.eligibility_worker_scopes scope
-    where scope.worker_role = 'eligibility_worker'
+    where scope.runtime_role = session_user::text
       and scope.organization_id = p_organization_id
   ) then
     raise exception 'Worker is not scoped to this organization' using errcode = '42501';
@@ -411,17 +436,10 @@ revoke all on function public.apply_automated_eligibility(
 revoke all on function public.apply_automated_eligibility(
   uuid, uuid, text, text, text, timestamptz, text, public.eligibility_status,
   date, date, text, text, text, text
-) from eligibility_worker_runtime;
-revoke all on function public.apply_automated_eligibility(
-  uuid, uuid, text, text, text, timestamptz, text, public.eligibility_status,
-  date, date, text, text, text, text
 ) from eligibility_worker_definer;
 revoke all on function public.save_vob_eligibility(
   uuid, uuid, public.eligibility_status, date, date, text, text, text, boolean
 ) from eligibility_worker;
-revoke all on function public.save_vob_eligibility(
-  uuid, uuid, public.eligibility_status, date, date, text, text, text, boolean
-) from eligibility_worker_runtime;
 revoke all on function public.save_vob_eligibility(
   uuid, uuid, public.eligibility_status, date, date, text, text, text, boolean
 ) from eligibility_worker_definer;
@@ -494,7 +512,6 @@ begin
       execute format('revoke all on table public.%I from service_role', v_relation);
     end if;
     execute format('revoke all on table public.%I from eligibility_worker', v_relation);
-    execute format('revoke all on table public.%I from eligibility_worker_runtime', v_relation);
   end loop;
   revoke all on table app_private.eligibility_worker_scopes from public;
 end;
@@ -505,7 +522,6 @@ grant select on public.eligibility_automation_evidence to authenticated;
 grant select on public.eligibility_automation_exceptions to authenticated;
 
 revoke all on schema app_private from eligibility_worker;
-revoke all on schema app_private from eligibility_worker_runtime;
 grant usage on schema app_private to eligibility_worker_definer;
 grant execute on function app_private.touch_updated_at() to eligibility_worker_definer;
 grant execute on function app_private.reject_mutation() to eligibility_worker_definer;
@@ -532,7 +548,7 @@ create policy eligibility_worker_scopes_select_definer
 on app_private.eligibility_worker_scopes
 for select
 to eligibility_worker_definer
-using (worker_role = 'eligibility_worker');
+using (runtime_role = session_user::text);
 
 create policy vob_cases_select_eligibility_definer
 on public.vob_cases
@@ -542,7 +558,7 @@ using (
   exists (
     select 1
     from app_private.eligibility_worker_scopes scope
-    where scope.worker_role = 'eligibility_worker'
+    where scope.runtime_role = session_user::text
       and scope.organization_id = vob_cases.organization_id
   )
 );
@@ -555,7 +571,7 @@ using (
   exists (
     select 1
     from app_private.eligibility_worker_scopes scope
-    where scope.worker_role = 'eligibility_worker'
+    where scope.runtime_role = session_user::text
       and scope.organization_id = vob_cases.organization_id
   )
 )
@@ -563,7 +579,7 @@ with check (
   exists (
     select 1
     from app_private.eligibility_worker_scopes scope
-    where scope.worker_role = 'eligibility_worker'
+    where scope.runtime_role = session_user::text
       and scope.organization_id = vob_cases.organization_id
   )
 );
@@ -576,7 +592,7 @@ using (
   exists (
     select 1
     from app_private.eligibility_worker_scopes scope
-    where scope.worker_role = 'eligibility_worker'
+    where scope.runtime_role = session_user::text
       and scope.organization_id = vob_checklist_items.organization_id
   )
 );
@@ -589,7 +605,7 @@ using (
   exists (
     select 1
     from app_private.eligibility_worker_scopes scope
-    where scope.worker_role = 'eligibility_worker'
+    where scope.runtime_role = session_user::text
       and scope.organization_id = vob_checklist_items.organization_id
   )
 )
@@ -597,7 +613,7 @@ with check (
   exists (
     select 1
     from app_private.eligibility_worker_scopes scope
-    where scope.worker_role = 'eligibility_worker'
+    where scope.runtime_role = session_user::text
       and scope.organization_id = vob_checklist_items.organization_id
   )
 );
@@ -616,7 +632,7 @@ using (
   exists (
     select 1
     from app_private.eligibility_worker_scopes scope
-    where scope.worker_role = 'eligibility_worker'
+    where scope.runtime_role = session_user::text
       and scope.organization_id = eligibility_automation_attempts.organization_id
   )
 );
@@ -629,7 +645,7 @@ with check (
   exists (
     select 1
     from app_private.eligibility_worker_scopes scope
-    where scope.worker_role = 'eligibility_worker'
+    where scope.runtime_role = session_user::text
       and scope.organization_id = eligibility_automation_attempts.organization_id
   )
 );
@@ -648,7 +664,7 @@ using (
   exists (
     select 1
     from app_private.eligibility_worker_scopes scope
-    where scope.worker_role = 'eligibility_worker'
+    where scope.runtime_role = session_user::text
       and scope.organization_id = eligibility_automation_evidence.organization_id
   )
 );
@@ -661,7 +677,7 @@ with check (
   exists (
     select 1
     from app_private.eligibility_worker_scopes scope
-    where scope.worker_role = 'eligibility_worker'
+    where scope.runtime_role = session_user::text
       and scope.organization_id = eligibility_automation_evidence.organization_id
   )
 );
@@ -674,7 +690,7 @@ with check (
   exists (
     select 1
     from app_private.eligibility_worker_scopes scope
-    where scope.worker_role = 'eligibility_worker'
+    where scope.runtime_role = session_user::text
       and scope.organization_id = audit_events.organization_id
   )
 );
