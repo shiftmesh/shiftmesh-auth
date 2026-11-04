@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test": "node --test-concurrency=1 --experimental-strip-types --import ./src/test/register.mjs --test src/lib/patients/coverage.test.ts src/lib/vob/model.test.ts src/lib/vob/navigation.test.ts src/lib/vob/start-verification.contract.test.mjs src/lib/vob/eligibility.test.ts src/lib/vob/eligibility.contract.test.mjs src/lib/vob/eligibility.rpc.integration.test.mjs src/lib/vob/automation/automation.test.ts src/lib/vob/automation/worker.contract.test.mjs src/lib/vob/automation/worker.security.integration.test.mjs",
+    "test": "node --test-concurrency=1 --experimental-strip-types --import ./src/test/register.mjs --test src/lib/patients/coverage.test.ts src/lib/vob/model.test.ts src/lib/vob/navigation.test.ts src/lib/vob/start-verification.contract.test.mjs src/lib/vob/eligibility.test.ts src/lib/vob/eligibility.contract.test.mjs src/lib/vob/eligibility.rpc.integration.test.mjs src/lib/vob/automation/automation.test.ts src/lib/vob/automation/orchestrate.test.ts src/lib/vob/automation/worker.contract.test.mjs src/lib/vob/automation/worker.security.integration.test.mjs src/lib/vob/automation/orchestrate.integration.test.mjs",
     "test:e2e": "node scripts/run-local-e2e.mjs"
   },
   "dependencies": {
@@ -25,6 +25,7 @@
     "@types/react-dom": "^19",
     "eslint": "^9",
     "eslint-config-next": "16.3.8",
+    "pg": "^8.23.1",
     "tailwindcss": "^4",
     "typescript": "^5"
   }

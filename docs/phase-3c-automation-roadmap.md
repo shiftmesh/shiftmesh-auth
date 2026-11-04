@@ -38,4 +38,4 @@ Do not start these until there is a contract, credentials, and a compliance revi
 
 ## Immediate next step
 
-Phase 3C.2 starts in `docs/phase-3c2-automated-eligibility.md`. The simulated adapter, mapper, and rules are pure modules. The worker migration is prepared for review and is not applied. Keep the manual form on `save_vob_eligibility`. Do not route the unattended simulator through that user-authenticated RPC. Do not connect a real payer in this step.
+Phase 3C.2 is documented in `docs/phase-3c2-automated-eligibility.md`. The local orchestrator runs the simulated adapter, mapper, and rules, then calls `apply_automated_eligibility` as an organization runtime. Hosted runtime credentials are not created. Keep the manual form on `save_vob_eligibility`. Do not route the unattended simulator through that user-authenticated RPC. Do not connect a real payer in this step.
