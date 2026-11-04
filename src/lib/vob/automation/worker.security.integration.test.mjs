@@ -66,6 +66,7 @@ test(
         create role eligibility_worker nologin nobypassrls noinherit;
         create role eligibility_worker_runtime login nobypassrls noinherit;
         grant eligibility_worker to eligibility_worker_runtime;
+        grant eligibility_worker_definer to postgres;
       `);
       execFileSync("docker", ["cp", MIGRATION, `${DATABASE}:/tmp/phase3c2-worker.sql`]);
       execFileSync("docker", ["cp", sqlPath, `${DATABASE}:/tmp/phase3c2-worker-proof.sql`]);
@@ -113,6 +114,13 @@ test(
         "cross-unchanged|passed|pending",
         "cross-attempts|passed|0",
         "phi-key|passed|23514",
+        "closed-case|passed|P0003",
+        "closed-unchanged|passed|pending",
+        "closed-attempts|passed|0",
+        "rollback-missing-checklist|passed|P0002",
+        "rollback-case-unchanged|passed|active",
+        "rollback-attempts|passed|0",
+        "invalid-adapter|passed|23514",
         "human-rpc|passed|needs_review",
         "automation-case-after-human|passed|pending",
         "append-only|passed|55000",
@@ -294,6 +302,18 @@ grant execute on function pg_temp.coverage_text(uuid) to eligibility_worker;
 grant execute on function pg_temp.audit_count(uuid) to eligibility_worker;
 grant execute on function pg_temp.audit_has_reference(uuid) to eligibility_worker;
 grant execute on function pg_temp.attempt_count(uuid, text) to eligibility_worker;
+create function pg_temp.close_case(p_case uuid)
+returns void language sql security definer set search_path = '' as $$
+  update public.vob_cases
+  set queue_status = 'verified'
+  where id = p_case;
+$$;
+create function pg_temp.remove_checklist(p_case uuid)
+returns void language sql security definer set search_path = '' as $$
+  delete from public.vob_checklist_items where vob_case_id = p_case;
+$$;
+grant execute on function pg_temp.close_case(uuid) to eligibility_worker;
+grant execute on function pg_temp.remove_checklist(uuid) to eligibility_worker;
 create function pg_temp.capture(p_sql text)
 returns text
 language plpgsql
@@ -563,6 +583,43 @@ begin
     ))
   );
   insert into review_results values ('conflict-unchanged', 'passed', pg_temp.case_text(v_fixture.case_conflict));
+  perform pg_temp.close_case(v_fixture.case_conflict);
+  insert into review_results values (
+    'closed-case',
+    'passed',
+    pg_temp.capture(format(
+      'select public.apply_automated_eligibility(%L::uuid, %L::uuid, %L, %L, %L, timestamptz %L, %L, %L::public.eligibility_status, date %L, null, %L, %L, %L, %L)',
+      v_fixture.org_a, v_fixture.case_conflict, 'txn-closed-1', 'txn-closed-1',
+      'simulated-payer', '2026-11-03 18:00:00+00', 'accepted', 'inactive', '2026-10-01',
+      'Inactive coverage confirmed - demo', 'Payer portal (demo)', 'DEMO-ELIG-CLOSED',
+      'closed case'
+    ))
+  );
+  insert into review_results values ('closed-unchanged', 'passed', pg_temp.case_text(v_fixture.case_conflict));
+  insert into review_results values ('closed-attempts', 'passed', pg_temp.attempt_count(v_fixture.org_a, 'txn-closed-1')::text);
+  perform pg_temp.remove_checklist(v_fixture.case_human);
+  insert into review_results values (
+    'rollback-missing-checklist',
+    'passed',
+    pg_temp.capture(format(
+      'select public.apply_automated_eligibility(%L::uuid, %L::uuid, %L, %L, %L, timestamptz %L, %L, %L::public.eligibility_status, date %L, null, %L, %L, %L, %L)',
+      v_fixture.org_a, v_fixture.case_human, 'txn-rollback-1', 'txn-rollback-1',
+      'simulated-payer', '2026-11-03 18:00:00+00', 'accepted', 'active', '2026-11-01',
+      'Active coverage confirmed - demo', 'Payer portal (demo)', 'DEMO-ELIG-ROLLBACK',
+      'missing checklist rolls back'
+    ))
+  );
+  insert into review_results values ('rollback-case-unchanged', 'passed', pg_temp.case_text(v_fixture.case_human));
+  insert into review_results values ('rollback-attempts', 'passed', pg_temp.attempt_count(v_fixture.org_a, 'txn-rollback-1')::text);
+  insert into review_results values (
+    'invalid-adapter',
+    'passed',
+    pg_temp.capture(format(
+      'select public.apply_automated_eligibility(%L::uuid, %L::uuid, %L, %L, %L, timestamptz %L, %L, null, null, null, null, null, null, %L)',
+      v_fixture.org_a, v_fixture.case_inactive, 'txn-bad-adapter', 'txn-bad-adapter',
+      'real-payer', '2026-11-03 18:00:00+00', 'human_review', 'invalid adapter'
+    ))
+  );
 
   insert into review_results values (
     'cross-org',

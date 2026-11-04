@@ -6,6 +6,7 @@
 --   create role eligibility_worker nologin nobypassrls noinherit;
 --   create role eligibility_worker_runtime login nobypassrls noinherit;
 --   grant eligibility_worker to eligibility_worker_runtime;
+--   grant eligibility_worker_definer to postgres;
 -- The runtime role is the only login. It must SET ROLE eligibility_worker.
 -- It is not a member of the definer, and it receives no admin option.
 -- No organization is granted in this migration.
@@ -38,8 +39,9 @@ begin
      or pg_catalog.pg_has_role('eligibility_worker', 'eligibility_worker_definer', 'member')
      or pg_catalog.pg_has_role('authenticated', 'eligibility_worker', 'member')
      or pg_catalog.pg_has_role('anon', 'eligibility_worker', 'member')
-     or pg_catalog.pg_has_role('service_role', 'eligibility_worker', 'member') then
-    raise exception 'Only eligibility_worker_runtime may be a member of eligibility_worker, without definer membership'
+     or pg_catalog.pg_has_role('service_role', 'eligibility_worker', 'member')
+     or not pg_catalog.pg_has_role('postgres', 'eligibility_worker_definer', 'member') then
+    raise exception 'Only eligibility_worker_runtime may be a member of eligibility_worker. postgres must be a member of eligibility_worker_definer so this migration can assign function ownership.'
       using errcode = '42501';
   end if;
   if exists (
@@ -385,10 +387,14 @@ comment on function public.apply_automated_eligibility(
 ) is
   'Organization-scoped simulated eligibility worker. The runtime login must SET ROLE eligibility_worker. Table writes run as eligibility_worker_definer. Accepted active or inactive findings update one open case. Retry and human review do not change eligibility columns. A repeated transaction id returns replay and does not write again.';
 
+grant usage, create on schema public to eligibility_worker_definer;
+
 alter function public.apply_automated_eligibility(
   uuid, uuid, text, text, text, timestamptz, text, public.eligibility_status,
   date, date, text, text, text, text
 ) owner to eligibility_worker_definer;
+
+revoke admin option for eligibility_worker_definer from postgres;
 
 revoke all on function public.apply_automated_eligibility(
   uuid, uuid, text, text, text, timestamptz, text, public.eligibility_status,

@@ -112,5 +112,7 @@ test("table writes belong to the definer and the worker cannot update cases dire
   assert.doesNotMatch(columnGrant, /completed_at/);
   assert.match(migration, /to authenticated\nusing \(app_private\.is_operational\(organization_id\)\)/);
   assert.match(migration, /grant eligibility_worker to eligibility_worker_runtime/);
-  assert.match(migration, /without definer membership/);
+  assert.match(migration, /postgres must be a member of eligibility_worker_definer/);
+  assert.match(migration, /grant usage, create on schema public to eligibility_worker_definer/);
+  assert.match(migration, /revoke admin option for eligibility_worker_definer from postgres/);
 });
