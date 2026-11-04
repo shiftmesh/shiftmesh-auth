@@ -64,6 +64,21 @@ export default async function VobQueuePage({
         </PatientStatusPanel>
       ) : null}
       {exceptions.status === "ok" ? <EligibilityExceptionQueue items={exceptions.items} /> : null}
+      {exceptions.status === "error" ? (
+        <section
+          role="alert"
+          aria-label="Eligibility exceptions unavailable"
+          className="rounded-xl border border-red-200 bg-white p-6 shadow-sm"
+        >
+          <h2 className="text-lg font-semibold text-slate-900">
+            Eligibility exceptions could not be loaded
+          </h2>
+          <p className="mt-2 max-w-2xl text-[15px] leading-6 text-slate-600">
+            The exception queue is temporarily unavailable. Refresh the page and try
+            again. If this persists, contact your administrator.
+          </p>
+        </section>
+      ) : null}
       {result.status === "ok" && summary ? (
         <>
           <VobSummaryCards summary={summary} />

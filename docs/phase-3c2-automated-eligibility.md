@@ -21,13 +21,26 @@ The fictional verified active catalog entry uses `Payer portal (demo)`, `2026-11
 
 `planAutomatedEligibility` binds the inquiry to one organization. An inquiry for any other organization stops before the simulated payer is called. An opaque transaction id is required. The plan calls `inquireSimulatedPayer`, `mapSimulatedResponse`, and `classifyEligibilityResponse`. Accepted active and inactive findings keep the classified status. Pending, incomplete, rejected, and unrecognized responses become human review and send no eligibility columns. A timeout is retryable and also sends no eligibility columns. The plan never sets prior-authorization or billing fields. `authorizesBilling` is false for every result, including accepted inactive coverage.
 
-`runAutomatedEligibility` takes ownership of one runtime session from `openRuntimeSession`. The connection must already be authenticated as that organization's `eligibility_runtime_<org>` login: `session_user` and `current_user` are that role. A connection that exposes a pool `release` method is destroyed and rejected. The runner then issues `SET ROLE eligibility_worker`, checks that `session_user` is still the runtime, and calls `apply_automated_eligibility` with the planned arguments. It does not call `save_vob_eligibility` and it does not set a staff JWT. A repeated transaction returns `replay` and does not update the case again. A reused transaction id with a different case or result returns a conflict (`23505`) and writes nothing new. The runner then issues `RESET ROLE`, checks that `current_user` is the runtime again, and closes the connection. Planning failures, role-change failures, database failures, and reset failures still close it. A failed close is retried by the outer cleanup. The closed session cannot be queried again, and it is not returned to a pool. The module does not read a password, `.env.local`, or a hosted database URL. The caller supplies the connection.
+`runAutomatedEligibilityWithRetry` is the only application entry point. It opens a new runtime connection for each attempt. The connection must already be authenticated as that organization's `eligibility_runtime_<org>` login: `session_user` and `current_user` are that role. A connection that exposes a pool `release` method is destroyed and rejected. Each attempt issues `SET ROLE eligibility_worker`, calls `apply_automated_eligibility`, issues `RESET ROLE`, and closes the connection. It does not call `save_vob_eligibility` and it does not set a staff JWT. A repeated transaction id returns `replay` and does not update the case again. A reused transaction id with a different case or result returns a conflict (`23505`) and writes nothing new. Planning failures, role-change failures, database failures, and reset failures still close the connection. The module does not read a password, `.env.local`, or a hosted database URL.
 
-`runAutomatedEligibilityWithRetry` uses a new connection and a new transaction id for each payer attempt. A timeout waits 1 second and then 4 seconds. The third timeout records `Payer timed out after 3 attempts` as human review. That row is what staff see. A lost response is retried with the same transaction id: a committed attempt returns `replay` and does not write again. Accepted, human-review, and conflicting results are not retried.
+`runAutomatedEligibilityAttempt` throws unless `runAutomatedEligibilityWithRetry` passes its token. Application files are not allowed to import that function. A timeout waits 1 second and then 4 seconds, using a new transaction id each time. The third timeout records `Payer timed out after 3 attempts` as human review. Accepted, human-review, and conflicting results are not retried.
 
-The signed-in VOB queue reads `eligibility_automation_exceptions`. Human-review rows for open cases appear there. Retryable attempts do not. The queue does not mark the case complete.
+The signed-in VOB queue reads `eligibility_automation_exceptions`. Human-review rows for open cases appear there. Retryable attempts do not. If that view cannot be queried, the page shows "Eligibility exceptions could not be loaded" and does not include the database error. The queue does not mark the case complete.
 
-GitHub Actions runs `npm test`, which skips the database integration tests when `supabase_db_workspace` is absent. `npm run test:local-db` runs those tests and fails if that disposable database is down. It allows only `127.0.0.1:54322` and refuses a hosted host. The hosted runner does not boot Supabase: migration `20261103220000` refuses to apply until the NOLOGIN roles exist, so `supabase start` would fail. Do not point the local-database command at ShiftMesh Auth Dev.
+## CI
+
+The `local-database` job in `.github/workflows/phase-3b-checks.yml` has no Supabase token and no hosted project. `scripts/ci-local-database.sh` refuses `SUPABASE_DB_URL`, `DATABASE_URL`, `SUPABASE_URL`, or `NEXT_PUBLIC_SUPABASE_URL` when the value points at `supabase.co` or the Dev project ref. It moves `20261103220000_automated_eligibility_worker.sql` aside, runs `supabase start` for the earlier migrations, creates `eligibility_worker` and `eligibility_worker_definer` as `NOLOGIN NOBYPASSRLS NOINHERIT`, grants the definer to `postgres`, restores the file, and applies it with `psql`. The container is `supabase_db_workspace` and the database port is `54322`.
+
+`npm run test:local-db` then runs the security and orchestration tests. It fails if that local database is down. `npm run test:e2e` signs in through `https://127.0.0.1:8443`. If that proxy is not already running, `scripts/ensure-local-https-proxy.mjs` creates a loopback certificate and forwards to `127.0.0.1:54321`. The browser job uses Playwright's Chromium. Neither job is given a hosted database URL.
+
+Do not edit `20261103220000_automated_eligibility_worker.sql`. Dev already applied it. A schema correction needs a new migration with a later timestamp.
+
+## Unresolved before a hosted worker
+
+- Choose a secret manager and store one session-pooler password per organization. Dev has no runtime login.
+- Do not grant `CREATE` on schema `public` back to `eligibility_worker_definer`.
+- The platform admin option granted by `supabase_admin` to `postgres` remains. Removing it needs a superuser session.
+- A process that does not call `runAutomatedEligibilityWithRetry` cannot record the final human-review row. Application imports of the single-attempt function fail the public-entry test.
 
 ## Runtime identity
 
@@ -72,7 +85,7 @@ Do not deploy this until a later approval. The local orchestrator is not a runni
 
 - Run one worker process per organization. Its only database login is `eligibility_runtime_<org>`. Do not share a login, a password, or a scope row across organizations.
 - Store that password and the session-pooler URL in a secret manager. The pooler username is `eligibility_runtime_<org>.wwevkmvazkdhjzspfnrq`. Use port `5432`. Port `6543` drops `SET ROLE` between statements and must not be used.
-- The worker calls `openRuntimeSession` with a connection it opened as that runtime, then `runAutomatedEligibility`. The runner switches to `eligibility_worker` for one call and closes the connection before the process handles another organization. Do not return the connection to a pool while `current_user` is `eligibility_worker`. If `RESET ROLE` fails, close and discard the connection.
+- The worker calls `openRuntimeSession` with a connection it opened as that runtime, then `runAutomatedEligibilityWithRetry`. Do not call the single-attempt function. The runner switches to `eligibility_worker` for one call and closes the connection before the next attempt. Do not return the connection to a pool while `current_user` is `eligibility_worker`. If `RESET ROLE` fails, close and discard the connection.
 - Do not put the password in Git, `.env.local`, GitHub Actions, the browser, or the migration. Do not use `postgres`, `supabase_admin`, `service_role`, or a staff JWT for the worker.
 - Rotation replaces one organization's password in the secret manager and restarts only that organization's worker. Revocation deletes its scope row, sets the role to `NOLOGIN`, and asks a database operator to terminate that role's existing sessions.
 - Do not grant `CREATE` on schema `public` back to `eligibility_worker_definer`. The Dev migration needed it only so `postgres` could assign function ownership. That privilege was revoked after the migration. The platform-managed admin option granted by `supabase_admin` to `postgres` stays as Supabase records it; removing it needs a superuser session and is not part of worker startup.
@@ -89,7 +102,7 @@ Transaction ids must be opaque ShiftMesh tokens matching `^[A-Za-z0-9][A-Za-z0-9
 - Choose the secret manager for those per-organization session-pooler URLs. No server action calls the function yet.
 - Verified inactive coverage is accepted and can complete the eligibility checklist. It does not authorize billing or prior authorization. Pending and unknown statuses cannot complete the checklist.
 - Set an evidence retention period before production use. This increment does not delete evidence.
-- GitHub Actions runs `npm test`. The local database tests use disposable Supabase. Actions does not run those database tests.
+- GitHub Actions runs `npm test`, `npm run test:local-db`, and `npm run test:e2e` against disposable local Supabase. It does not receive a hosted database URL.
 
 ## Verification
 

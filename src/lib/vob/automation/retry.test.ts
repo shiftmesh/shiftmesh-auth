@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { runAutomatedEligibilityWithRetry } from "./orchestrate.ts";
 import {
   EXHAUSTED_TIMEOUT_REASON,
   PAYER_ATTEMPT_LIMIT,
   attemptTransactionId,
   retryBackoffMs,
-  runAutomatedEligibilityWithRetry,
 } from "./retry.ts";
 import { openRuntimeSession } from "./session.ts";
 import type { WorkerConnection, WorkerRows } from "./session.ts";

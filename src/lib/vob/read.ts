@@ -70,7 +70,7 @@ async function openVobClient() {
 
 export type EligibilityExceptionList =
   | { status: "ok"; items: EligibilityExceptionItem[] }
-  | { status: "unavailable" }
+  | { status: "error" }
   | { status: "restricted" }
   | { status: "unauthenticated" };
 
@@ -85,7 +85,7 @@ export async function listEligibilityExceptions(): Promise<EligibilityExceptionL
 
   const supabase = await openVobClient();
   if (!supabase) {
-    return { status: "unavailable" };
+    return { status: "error" };
   }
 
   const exceptions = await supabase
@@ -95,7 +95,7 @@ export async function listEligibilityExceptions(): Promise<EligibilityExceptionL
     .order("received_at", { ascending: true })
     .limit(100);
   if (exceptions.error || !Array.isArray(exceptions.data)) {
-    return { status: "unavailable" };
+    return { status: "error" };
   }
 
   const caseIds = exceptions.data
@@ -116,13 +116,13 @@ export async function listEligibilityExceptions(): Promise<EligibilityExceptionL
           .eq("organization_id", access.organizationId)
           .in("id", caseIds);
   if (codes.error || !Array.isArray(codes.data)) {
-    return { status: "unavailable" };
+    return { status: "error" };
   }
 
   const caseCodes = new Map<string, string>();
   for (const row of codes.data) {
     if (!row || typeof row !== "object") {
-      return { status: "unavailable" };
+      return { status: "error" };
     }
     const record = row as { id?: unknown; vob_code?: unknown };
     if (typeof record.id === "string" && typeof record.vob_code === "string") {
@@ -131,7 +131,7 @@ export async function listEligibilityExceptions(): Promise<EligibilityExceptionL
   }
   const items = mapEligibilityExceptionRows(exceptions.data, caseCodes);
   if (!items) {
-    return { status: "unavailable" };
+    return { status: "error" };
   }
   return { status: "ok", items };
 }

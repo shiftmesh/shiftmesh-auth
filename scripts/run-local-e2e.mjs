@@ -27,9 +27,16 @@ if (!publishableKey.startsWith("sb_publishable_")) {
   process.exit(1);
 }
 
-const proxy = spawnSync("ss", ["-ltn"], { encoding: "utf8" });
-if (!proxy.stdout.includes(":8443")) {
-  console.error("The local https proxy is not listening on 127.0.0.1:8443.");
+const proxy = spawnSync(process.execPath, ["scripts/ensure-local-https-proxy.mjs"], {
+  encoding: "utf8",
+});
+if (proxy.status !== 0) {
+  console.error(proxy.stderr || "The local https proxy is not available.");
+  process.exit(proxy.status ?? 1);
+}
+const certPath = proxy.stdout.trim().split("\n").at(-1) ?? "";
+if (!certPath.startsWith("/") || !readFileSync(certPath).includes("BEGIN CERTIFICATE")) {
+  console.error("The local https proxy did not provide a certificate.");
   process.exit(1);
 }
 
@@ -43,7 +50,7 @@ try {
       ...process.env,
       E2E_SUPABASE_URL: "https://127.0.0.1:8443",
       E2E_SUPABASE_PUBLISHABLE_KEY: publishableKey,
-      NODE_EXTRA_CA_CERTS: "/usr/local/share/shiftmesh-dev/local.crt",
+      NODE_EXTRA_CA_CERTS: certPath,
     },
   });
   childStatus = child.status ?? 1;

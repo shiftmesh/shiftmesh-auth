@@ -7,12 +7,25 @@ import {
   ELIGIBILITY_WORKER_ROLE,
 } from "@/lib/vob/automation/session";
 import type { RuntimeSession } from "@/lib/vob/automation/session";
+import {
+  attemptTransactionId,
+  exhaustedReviewTransactionId,
+  EXHAUSTED_TIMEOUT_REASON,
+  PAYER_ATTEMPT_LIMIT,
+  retryBackoffMs,
+} from "@/lib/vob/automation/retry";
 import { inquireSimulatedPayer } from "@/lib/vob/automation/simulated-payer";
 import type { AutomationDecision, EligibilityInquiry } from "@/lib/vob/automation/types";
 import { SIMULATED_PAYER_ADAPTER } from "@/lib/vob/automation/types";
 
 /** An eligibility result does not authorize billing or prior authorization. */
 export const AUTOMATION_AUTHORIZES_BILLING = false;
+
+/**
+ * Internal gate for one database attempt. Application code must call
+ * runAutomatedEligibilityWithRetry so a timeout cannot skip the retry limit.
+ */
+export const AUTOMATION_ATTEMPT_TOKEN = Symbol("shiftmesh.eligibility.attempt");
 
 const UUID_TEXT =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -155,17 +168,24 @@ export function planAutomatedEligibility(input: {
 }
 
 /**
- * Takes ownership of a runtime session. The simulated payer, mapper, and rules
- * choose the function arguments. The session then assumes eligibility_worker,
- * calls apply_automated_eligibility, resets the role, and closes the connection.
- * It does not use a staff JWT or the signed-in eligibility RPC.
+ * One database attempt. Only runAutomatedEligibilityWithRetry may pass the token.
  * The connection is closed when planning, the role change, the write, or the reset fails.
  */
-export async function runAutomatedEligibility(input: {
+export async function runAutomatedEligibilityAttempt(input: {
   session: RuntimeSession;
   inquiry: EligibilityInquiry;
   receivedAt: string;
+  attemptToken: symbol;
 }): Promise<AutomationRun> {
+  if (input.attemptToken !== AUTOMATION_ATTEMPT_TOKEN) {
+    try {
+      throw new Error("Automated eligibility must use runAutomatedEligibilityWithRetry");
+    } finally {
+      if (!input.session.closed) {
+        await input.session.close();
+      }
+    }
+  }
   try {
     const plan = planAutomatedEligibility({
       inquiry: input.inquiry,
@@ -192,11 +212,67 @@ export async function runAutomatedEligibility(input: {
   }
 }
 
+export type SettledAutomation = AutomationRun & {
+  attempts: number;
+  escalated: boolean;
+};
+
+/**
+ * Required entry point. A timeout is retried with a new connection and transaction
+ * id. After the attempt limit, one human-review row is stored for staff.
+ */
+export async function runAutomatedEligibilityWithRetry(input: {
+  openSession: () => Promise<RuntimeSession>;
+  inquiry: EligibilityInquiry;
+  receivedAt: string;
+  sleep?: (delayMs: number) => Promise<void>;
+}): Promise<SettledAutomation> {
+  const sleep = input.sleep ?? ((delayMs: number) => new Promise((resolve) => setTimeout(resolve, delayMs)));
+  for (let attempt = 1; attempt <= PAYER_ATTEMPT_LIMIT; attempt += 1) {
+    const transactionId = attemptTransactionId(input.inquiry.transactionId, attempt);
+    if (!transactionId) {
+      throw new Error("Eligibility transaction id cannot be retried");
+    }
+    const session = await input.openSession();
+    const result = await runAutomatedEligibilityAttempt({
+      session,
+      inquiry: { ...input.inquiry, transactionId },
+      receivedAt: input.receivedAt,
+      attemptToken: AUTOMATION_ATTEMPT_TOKEN,
+    });
+    const retryable =
+      result.status === "retryable" ||
+      (result.status === "replay" && result.decision?.outcome === "retryable");
+    if (!retryable) {
+      return { ...result, attempts: attempt, escalated: false };
+    }
+    const delayMs = retryBackoffMs(attempt);
+    if (delayMs !== null) {
+      await sleep(delayMs);
+      continue;
+    }
+    const reviewId = exhaustedReviewTransactionId(input.inquiry.transactionId);
+    if (!reviewId) {
+      throw new Error("Eligibility transaction id cannot be retried");
+    }
+    const reviewSession = await input.openSession();
+    const review = await recordStaffReview({
+      session: reviewSession,
+      inquiry: input.inquiry,
+      receivedAt: input.receivedAt,
+      transactionId: reviewId,
+      reason: EXHAUSTED_TIMEOUT_REASON,
+    });
+    return { ...review, attempts: attempt, escalated: true };
+  }
+  throw new Error("Eligibility retry did not settle");
+}
+
 /**
  * Records a human-review row with no eligibility columns.
  * Callers cannot use this to store active coverage or complete a case.
  */
-export async function recordStaffReview(input: {
+async function recordStaffReview(input: {
   session: RuntimeSession;
   inquiry: EligibilityInquiry;
   receivedAt: string;

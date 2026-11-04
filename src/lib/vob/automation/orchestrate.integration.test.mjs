@@ -4,8 +4,7 @@ import { randomBytes } from "node:crypto";
 import { test } from "node:test";
 import pg from "pg";
 import { assertDisposableLocalDatabase } from "./local-db-guard.mjs";
-import { runAutomatedEligibility } from "./orchestrate.ts";
-import { runAutomatedEligibilityWithRetry } from "./retry.ts";
+import { runAutomatedEligibilityWithRetry } from "./orchestrate.ts";
 import { openRuntimeSession } from "./session.ts";
 
 const DATABASE = "supabase_db_workspace";
@@ -269,20 +268,17 @@ async function connectRuntime(role, password) {
 }
 
 async function runInquiry(role, password, organizationId, inquiry) {
-  const session = await openRuntimeSession({
-    runtimeRole: role,
-    organizationId,
-    connect: () => connectRuntime(role, password),
+  return runAutomatedEligibilityWithRetry({
+    openSession: () =>
+      openRuntimeSession({
+        runtimeRole: role,
+        organizationId,
+        connect: () => connectRuntime(role, password),
+      }),
+    inquiry,
+    receivedAt: RECEIVED_AT,
+    sleep: async () => {},
   });
-  try {
-    return await runAutomatedEligibility({
-      session,
-      inquiry,
-      receivedAt: RECEIVED_AT,
-    });
-  } finally {
-    assert.equal(session.closed, true);
-  }
 }
 
 function flowState() {
@@ -589,14 +585,14 @@ test(
       assert.equal(raceOtherCase.completed, false);
       assert.equal(state.prior_authorizations, 0);
 
-      assert.equal(attemptsFor(state, "txn-flow-inactive").length, 1);
-      assert.equal(attemptsFor(state, "txn-flow-inactive")[0].vob_case_id, CASE_INACTIVE);
-      assert.equal(attemptsFor(state, "txn-flow-inactive")[0].eligibility_status, "inactive");
-      assert.equal(attemptsFor(state, "txn-flow-active").length, 1);
-      assert.equal(attemptsFor(state, "txn-flow-cross").length, 0);
-      assert.equal(attemptsFor(state, "txn-flow-missing").length, 0);
-      assert.equal(attemptsFor(state, "txn-flow-race").length, 1);
-      assert.equal(attemptsFor(state, "txn-flow-race-conflict").length, 1);
+      assert.equal(attemptsFor(state, "txn-flow-inactive.1").length, 1);
+      assert.equal(attemptsFor(state, "txn-flow-inactive.1")[0].vob_case_id, CASE_INACTIVE);
+      assert.equal(attemptsFor(state, "txn-flow-inactive.1")[0].eligibility_status, "inactive");
+      assert.equal(attemptsFor(state, "txn-flow-active.1").length, 1);
+      assert.equal(attemptsFor(state, "txn-flow-cross.1").length, 0);
+      assert.equal(attemptsFor(state, "txn-flow-missing.1").length, 0);
+      assert.equal(attemptsFor(state, "txn-flow-race.1").length, 1);
+      assert.equal(attemptsFor(state, "txn-flow-race-conflict.1").length, 1);
       const timeoutAttempts = state.attempts.filter((row) =>
         row.idempotency_key.startsWith("txn-flow-timeout"),
       );
@@ -604,8 +600,8 @@ test(
       assert.equal(timeoutAttempts.filter((row) => row.outcome === "retryable").length, 3);
       assert.equal(timeoutAttempts.filter((row) => row.outcome === "human_review").length, 1);
       assert.equal(timeoutAttempts.every((row) => row.eligibility_status === null), true);
-      assert.equal(attemptsFor(state, "txn-flow-incomplete")[0].outcome, "human_review");
-      assert.equal(attemptsFor(state, "txn-flow-review")[0].outcome, "human_review");
+      assert.equal(attemptsFor(state, "txn-flow-incomplete.1")[0].outcome, "human_review");
+      assert.equal(attemptsFor(state, "txn-flow-review.1")[0].outcome, "human_review");
       assert.equal(
         state.attempts.filter((row) => row.organization_id === ORG_B).length,
         1,

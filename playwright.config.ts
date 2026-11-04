@@ -18,7 +18,7 @@ export default defineConfig({
   globalTeardown: "./tests/e2e/global-teardown.cjs",
   use: {
     baseURL: "http://127.0.0.1:3100",
-    channel: "chrome",
+    channel: process.env.PLAYWRIGHT_CHANNEL === "chromium" ? undefined : "chrome",
     launchOptions: {
       args: ["--no-sandbox", "--disable-dev-shm-usage"],
     },
@@ -33,7 +33,8 @@ export default defineConfig({
           PATH: process.env.PATH ?? "",
           HOME: process.env.HOME ?? "",
           E2E_DIST_DIR: ".next-e2e",
-          NODE_EXTRA_CA_CERTS: "/usr/local/share/shiftmesh-dev/local.crt",
+          NODE_EXTRA_CA_CERTS:
+            process.env.NODE_EXTRA_CA_CERTS || "/usr/local/share/shiftmesh-dev/local.crt",
           NEXT_PUBLIC_APP_NAME: "ShiftMesh Auth",
           NEXT_PUBLIC_SUPABASE_URL: supabaseUrl,
           NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: publishableKey,

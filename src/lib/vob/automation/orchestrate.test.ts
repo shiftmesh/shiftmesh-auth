@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
-import { planAutomatedEligibility, runAutomatedEligibility } from "./orchestrate.ts";
+import {
+  AUTOMATION_ATTEMPT_TOKEN,
+  planAutomatedEligibility,
+  runAutomatedEligibilityAttempt,
+} from "./orchestrate.ts";
 import { openRuntimeSession } from "./session.ts";
 import type { WorkerConnection, WorkerRows } from "./session.ts";
 import { DEMO_POLICY_CODE } from "./simulated-payer.ts";
@@ -119,7 +123,8 @@ describe("runtime session and worker role", () => {
       organizationId: ORG_A,
       connect: async () => fake.connection,
     });
-    const result = await runAutomatedEligibility({
+    const result = await runAutomatedEligibilityAttempt({
+      attemptToken: AUTOMATION_ATTEMPT_TOKEN,
       session,
       inquiry: inquiry({ policyCode: "FICTIONAL-E2E-INACTIVE" }),
       receivedAt: RECEIVED_AT,
@@ -149,7 +154,8 @@ describe("runtime session and worker role", () => {
       organizationId: ORG_A,
       connect: async () => fake.connection,
     });
-    const result = await runAutomatedEligibility({
+    const result = await runAutomatedEligibilityAttempt({
+      attemptToken: AUTOMATION_ATTEMPT_TOKEN,
       session,
       inquiry: inquiry({ vobCaseId: CASE_B }),
       receivedAt: RECEIVED_AT,
@@ -169,7 +175,8 @@ describe("runtime session and worker role", () => {
       organizationId: ORG_A,
       connect: async () => fake.connection,
     });
-    const result = await runAutomatedEligibility({
+    const result = await runAutomatedEligibilityAttempt({
+      attemptToken: AUTOMATION_ATTEMPT_TOKEN,
       session,
       inquiry: inquiry(),
       receivedAt: RECEIVED_AT,
@@ -187,7 +194,8 @@ describe("runtime session and worker role", () => {
       organizationId: ORG_A,
       connect: async () => fake.connection,
     });
-    const result = await runAutomatedEligibility({
+    const result = await runAutomatedEligibilityAttempt({
+      attemptToken: AUTOMATION_ATTEMPT_TOKEN,
       session,
       inquiry: inquiry({ organizationId: ORG_B }),
       receivedAt: RECEIVED_AT,
@@ -222,7 +230,8 @@ describe("runtime session and worker role", () => {
     });
     await assert.rejects(
       () =>
-        runAutomatedEligibility({
+        runAutomatedEligibilityAttempt({
+      attemptToken: AUTOMATION_ATTEMPT_TOKEN,
           session,
           inquiry: inquiry(),
           receivedAt: RECEIVED_AT,
@@ -243,7 +252,8 @@ describe("runtime session and worker role", () => {
     });
     await assert.rejects(
       () =>
-        runAutomatedEligibility({
+        runAutomatedEligibilityAttempt({
+      attemptToken: AUTOMATION_ATTEMPT_TOKEN,
           session,
           inquiry: inquiry(),
           receivedAt: RECEIVED_AT,
@@ -286,7 +296,8 @@ describe("runtime session and worker role", () => {
     });
     await assert.rejects(
       () =>
-        runAutomatedEligibility({
+        runAutomatedEligibilityAttempt({
+      attemptToken: AUTOMATION_ATTEMPT_TOKEN,
           session,
           inquiry: inquiry(),
           receivedAt: RECEIVED_AT,
@@ -306,7 +317,8 @@ describe("runtime session and worker role", () => {
     });
     await assert.rejects(
       () =>
-        runAutomatedEligibility({
+        runAutomatedEligibilityAttempt({
+      attemptToken: AUTOMATION_ATTEMPT_TOKEN,
           session,
           inquiry: inquiry({ policyCode: "FICTIONAL-E2E-TIMEOUT" }),
           receivedAt: RECEIVED_AT,
@@ -314,6 +326,27 @@ describe("runtime session and worker role", () => {
       /reset failed/,
     );
     assert.equal(fake.closed, true);
+    assert.equal(session.closed, true);
+  });
+
+  it("rejects an attempt that does not come from the retry entry point", async () => {
+    const fake = fakeDatabase({ outcome: "accepted" });
+    const session = await openRuntimeSession({
+      runtimeRole: RUNTIME_A,
+      organizationId: ORG_A,
+      connect: async () => fake.connection,
+    });
+    await assert.rejects(
+      () =>
+        runAutomatedEligibilityAttempt({
+          attemptToken: Symbol("not-the-retry-entry"),
+          session,
+          inquiry: inquiry(),
+          receivedAt: RECEIVED_AT,
+        }),
+      /runAutomatedEligibilityWithRetry/,
+    );
+    assert.equal(fake.queries.includes("SET ROLE eligibility_worker"), false);
     assert.equal(session.closed, true);
   });
 
