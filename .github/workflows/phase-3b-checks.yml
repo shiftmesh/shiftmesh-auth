@@ -15,6 +15,12 @@ permissions:
 
 jobs:
   checks:
+    # This runner does not boot Supabase. Migration 20261103220000 refuses to
+    # apply until the NOLOGIN worker roles exist, so `supabase start` would fail.
+    # `npm run test:local-db` is the disposable-database entry point. It allows
+    # only 127.0.0.1:54322 and container supabase_db_workspace, and it fails
+    # closed when that database is absent. Do not give this workflow a hosted
+    # database URL or password.
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

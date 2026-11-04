@@ -1,3 +1,4 @@
+import { mapEligibilityExceptionRows, type EligibilityExceptionItem } from "@/lib/vob/automation/exceptions";
 import { getOperatorContext } from "@/lib/auth/membership";
 import { CURRENT_COVERAGE_COLUMNS } from "@/lib/patients/coverage";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
@@ -65,6 +66,74 @@ async function openVobClient() {
   } catch {
     return null;
   }
+}
+
+export type EligibilityExceptionList =
+  | { status: "ok"; items: EligibilityExceptionItem[] }
+  | { status: "unavailable" }
+  | { status: "restricted" }
+  | { status: "unauthenticated" };
+
+export async function listEligibilityExceptions(): Promise<EligibilityExceptionList> {
+  const access = await resolveVobAccess();
+  if (access.status === "unauthenticated") {
+    return { status: "unauthenticated" };
+  }
+  if (access.status !== "ok") {
+    return { status: "restricted" };
+  }
+
+  const supabase = await openVobClient();
+  if (!supabase) {
+    return { status: "unavailable" };
+  }
+
+  const exceptions = await supabase
+    .from("eligibility_automation_exceptions")
+    .select("vob_case_id, outcome, reason, received_at")
+    .eq("organization_id", access.organizationId)
+    .order("received_at", { ascending: true })
+    .limit(100);
+  if (exceptions.error || !Array.isArray(exceptions.data)) {
+    return { status: "unavailable" };
+  }
+
+  const caseIds = exceptions.data
+    .map((row) => {
+      if (!row || typeof row !== "object") {
+        return null;
+      }
+      const id = (row as { vob_case_id?: unknown }).vob_case_id;
+      return typeof id === "string" ? id : null;
+    })
+    .filter((id): id is string => id !== null);
+  const codes =
+    caseIds.length === 0
+      ? { data: [] as unknown[], error: null }
+      : await supabase
+          .from("vob_cases")
+          .select("id, vob_code")
+          .eq("organization_id", access.organizationId)
+          .in("id", caseIds);
+  if (codes.error || !Array.isArray(codes.data)) {
+    return { status: "unavailable" };
+  }
+
+  const caseCodes = new Map<string, string>();
+  for (const row of codes.data) {
+    if (!row || typeof row !== "object") {
+      return { status: "unavailable" };
+    }
+    const record = row as { id?: unknown; vob_code?: unknown };
+    if (typeof record.id === "string" && typeof record.vob_code === "string") {
+      caseCodes.set(record.id, record.vob_code);
+    }
+  }
+  const items = mapEligibilityExceptionRows(exceptions.data, caseCodes);
+  if (!items) {
+    return { status: "unavailable" };
+  }
+  return { status: "ok", items };
 }
 
 export async function listOrganizationVobQueue(): Promise<VobQueueListResult> {

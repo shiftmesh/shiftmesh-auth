@@ -4,6 +4,13 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { assertDisposableLocalDatabase } from "./local-db-guard.mjs";
+
+assertDisposableLocalDatabase({
+  host: "127.0.0.1",
+  port: 54322,
+  container: "supabase_db_workspace",
+});
 
 const DATABASE = "supabase_db_workspace";
 const MIGRATION = "supabase/migrations/20261103220000_automated_eligibility_worker.sql";
@@ -54,6 +61,9 @@ function cleanupLocalRoles() {
 }
 
 const ready = localDatabaseReady();
+if (process.env.SHIFTMESH_REQUIRE_LOCAL_DB === "1" && !ready) {
+  throw new Error("Disposable local database is not running");
+}
 
 test(
   "local worker roles cannot bypass the automation function",

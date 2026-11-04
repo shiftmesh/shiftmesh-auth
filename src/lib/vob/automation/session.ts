@@ -6,7 +6,10 @@ export type WorkerRows = {
   rows: readonly Record<string, unknown>[];
 };
 
-/** A connection authenticated as one organization runtime. It is not a pool slot. */
+/**
+ * A connection authenticated as one organization runtime.
+ * close() must destroy the session. It must not return the connection to a pool.
+ */
 export type WorkerConnection = {
   query(sql: string, params?: readonly unknown[]): Promise<WorkerRows>;
   close(): Promise<void>;
@@ -85,10 +88,18 @@ export async function openRuntimeSession(input: {
       if (session.closed) {
         return;
       }
-      session.closed = true;
       await connection.close();
+      session.closed = true;
     },
   };
+  if (exposesPoolRelease(connection)) {
+    try {
+      await session.close();
+    } catch {
+      // The connection is still unusable. Reject it below.
+    }
+    throw new Error("Eligibility runtime connections cannot be returned to a pool");
+  }
   try {
     await assertSessionIdentity(session, {
       sessionUser: input.runtimeRole,
@@ -99,4 +110,8 @@ export async function openRuntimeSession(input: {
     throw error;
   }
   return session;
+}
+
+function exposesPoolRelease(connection: object) {
+  return "release" in connection && typeof connection.release === "function";
 }

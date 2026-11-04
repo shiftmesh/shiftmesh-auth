@@ -3,12 +3,19 @@ import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { test } from "node:test";
 import pg from "pg";
+import { assertDisposableLocalDatabase } from "./local-db-guard.mjs";
 import { runAutomatedEligibility } from "./orchestrate.ts";
+import { runAutomatedEligibilityWithRetry } from "./retry.ts";
 import { openRuntimeSession } from "./session.ts";
 
 const DATABASE = "supabase_db_workspace";
 const LOCAL_HOST = "127.0.0.1";
 const LOCAL_PORT = 54322;
+assertDisposableLocalDatabase({
+  host: LOCAL_HOST,
+  port: LOCAL_PORT,
+  container: DATABASE,
+});
 const APPLICATION_NAME = "shiftmesh-eligibility-flow-test";
 const MIGRATION = "supabase/migrations/20261103220000_automated_eligibility_worker.sql";
 const RUNTIME_A = "eligibility_runtime_flow_a";
@@ -26,6 +33,9 @@ const CASE_INCOMPLETE = "00000000-0000-4000-8000-00000000f204";
 const CASE_REVIEW = "00000000-0000-4000-8000-00000000f205";
 const CASE_CONFLICT = "00000000-0000-4000-8000-00000000f206";
 const CASE_ORG_B = "00000000-0000-4000-8000-00000000f207";
+const CASE_RACE = "00000000-0000-4000-8000-00000000f208";
+const CASE_RACE_OTHER = "00000000-0000-4000-8000-00000000f209";
+const MISSING_CASE = "00000000-0000-4000-8000-00000000f2ff";
 const RECEIVED_AT = "2026-11-03T18:00:00.000Z";
 const { Client } = pg;
 
@@ -96,13 +106,13 @@ function cleanupLocalFlow() {
     where vob_case_id in (
       '${CASE_ACTIVE}'::uuid, '${CASE_INACTIVE}'::uuid, '${CASE_TIMEOUT}'::uuid,
       '${CASE_INCOMPLETE}'::uuid, '${CASE_REVIEW}'::uuid, '${CASE_CONFLICT}'::uuid,
-      '${CASE_ORG_B}'::uuid
+      '${CASE_ORG_B}'::uuid, '${CASE_RACE}'::uuid, '${CASE_RACE_OTHER}'::uuid
     );
     delete from public.vob_cases
     where id in (
       '${CASE_ACTIVE}'::uuid, '${CASE_INACTIVE}'::uuid, '${CASE_TIMEOUT}'::uuid,
       '${CASE_INCOMPLETE}'::uuid, '${CASE_REVIEW}'::uuid, '${CASE_CONFLICT}'::uuid,
-      '${CASE_ORG_B}'::uuid
+      '${CASE_ORG_B}'::uuid, '${CASE_RACE}'::uuid, '${CASE_RACE_OTHER}'::uuid
     );
     delete from public.insurance_coverages
     where id in ('${COVERAGE_A}'::uuid, '${COVERAGE_B}'::uuid);
@@ -215,7 +225,9 @@ function installFlow(passwordA, passwordB) {
       ('${CASE_INCOMPLETE}', '${ORG_A}', 'VOB-9704', '${PATIENT_A}', '${COVERAGE_A}', 'in_progress', 1, 'normal', 'pending'),
       ('${CASE_REVIEW}', '${ORG_A}', 'VOB-9705', '${PATIENT_A}', '${COVERAGE_A}', 'in_progress', 1, 'normal', 'pending'),
       ('${CASE_CONFLICT}', '${ORG_A}', 'VOB-9706', '${PATIENT_A}', '${COVERAGE_A}', 'in_progress', 1, 'normal', 'pending'),
-      ('${CASE_ORG_B}', '${ORG_B}', 'VOB-9707', '${PATIENT_B}', '${COVERAGE_B}', 'in_progress', 1, 'normal', 'pending');
+      ('${CASE_ORG_B}', '${ORG_B}', 'VOB-9707', '${PATIENT_B}', '${COVERAGE_B}', 'in_progress', 1, 'normal', 'pending'),
+      ('${CASE_RACE}', '${ORG_A}', 'VOB-9708', '${PATIENT_A}', '${COVERAGE_A}', 'in_progress', 1, 'normal', 'pending'),
+      ('${CASE_RACE_OTHER}', '${ORG_A}', 'VOB-9709', '${PATIENT_A}', '${COVERAGE_A}', 'in_progress', 1, 'normal', 'pending');
 
     insert into public.vob_checklist_items (
       organization_id, vob_case_id, item_code, label, status, sort_order
@@ -224,7 +236,7 @@ function installFlow(passwordA, passwordB) {
     from public.vob_cases
     where id in (
       '${CASE_ACTIVE}', '${CASE_INACTIVE}', '${CASE_TIMEOUT}', '${CASE_INCOMPLETE}',
-      '${CASE_REVIEW}', '${CASE_CONFLICT}', '${CASE_ORG_B}'
+      '${CASE_REVIEW}', '${CASE_CONFLICT}', '${CASE_ORG_B}', '${CASE_RACE}', '${CASE_RACE_OTHER}'
     );
 
     insert into app_private.eligibility_worker_scopes (runtime_role, organization_id)
@@ -292,7 +304,7 @@ function flowState() {
         join public.insurance_coverages coverage on coverage.id = c.coverage_id
         where c.id in (
           '${CASE_ACTIVE}', '${CASE_INACTIVE}', '${CASE_TIMEOUT}', '${CASE_INCOMPLETE}',
-          '${CASE_REVIEW}', '${CASE_CONFLICT}', '${CASE_ORG_B}'
+          '${CASE_REVIEW}', '${CASE_CONFLICT}', '${CASE_ORG_B}', '${CASE_RACE}', '${CASE_RACE_OTHER}'
         )
       ), '[]'::jsonb),
       'attempts', coalesce((
@@ -329,6 +341,16 @@ function flowState() {
         select count(*)
         from pg_stat_activity
         where application_name = '${APPLICATION_NAME}'
+      ),
+      'exceptions', coalesce((
+        select jsonb_agg(vob_case_id order by vob_case_id)
+        from public.eligibility_automation_exceptions
+        where organization_id in ('${ORG_A}'::uuid, '${ORG_B}'::uuid)
+      ), '[]'::jsonb),
+      'prior_authorizations', (
+        select count(*)
+        from public.prior_authorization_cases
+        where patient_id in ('${PATIENT_A}'::uuid, '${PATIENT_B}'::uuid)
       )
     )::text;
   `));
@@ -347,6 +369,9 @@ function auditsFor(state, caseId) {
 }
 
 const ready = localDatabaseReady();
+if (process.env.SHIFTMESH_REQUIRE_LOCAL_DB === "1" && !ready) {
+  throw new Error("Disposable local database is not running");
+}
 
 test(
   "local runtimes process fictional eligibility through the orchestrator",
@@ -382,6 +407,12 @@ test(
         policyCode: "FICTIONAL-E2E-ACTIVE",
         transactionId: "txn-flow-active",
       });
+      const activeReplay = await runInquiry(RUNTIME_A, passwordA, ORG_A, {
+        organizationId: ORG_A,
+        vobCaseId: CASE_ACTIVE,
+        policyCode: "FICTIONAL-E2E-ACTIVE",
+        transactionId: "txn-flow-active",
+      });
       const inactive = await runInquiry(RUNTIME_A, passwordA, ORG_A, {
         organizationId: ORG_A,
         vobCaseId: CASE_INACTIVE,
@@ -400,11 +431,24 @@ test(
         policyCode: "FICTIONAL-E2E-ACTIVE",
         transactionId: "txn-flow-inactive",
       });
-      const timeout = await runInquiry(RUNTIME_A, passwordA, ORG_A, {
-        organizationId: ORG_A,
-        vobCaseId: CASE_TIMEOUT,
-        policyCode: "FICTIONAL-E2E-TIMEOUT",
-        transactionId: "txn-flow-timeout",
+      const timeoutDelays = [];
+      const timeout = await runAutomatedEligibilityWithRetry({
+        openSession: () =>
+          openRuntimeSession({
+            runtimeRole: RUNTIME_A,
+            organizationId: ORG_A,
+            connect: () => connectRuntime(RUNTIME_A, passwordA),
+          }),
+        inquiry: {
+          organizationId: ORG_A,
+          vobCaseId: CASE_TIMEOUT,
+          policyCode: "FICTIONAL-E2E-TIMEOUT",
+          transactionId: "txn-flow-timeout",
+        },
+        receivedAt: RECEIVED_AT,
+        sleep: async (delayMs) => {
+          timeoutDelays.push(delayMs);
+        },
       });
       const incomplete = await runInquiry(RUNTIME_A, passwordA, ORG_A, {
         organizationId: ORG_A,
@@ -430,10 +474,48 @@ test(
         policyCode: "FICTIONAL-E2E-ACTIVE",
         transactionId: "txn-flow-org-b",
       });
+      const race = await Promise.all([
+        runInquiry(RUNTIME_A, passwordA, ORG_A, {
+          organizationId: ORG_A,
+          vobCaseId: CASE_RACE,
+          policyCode: "FICTIONAL-E2E-ACTIVE",
+          transactionId: "txn-flow-race",
+        }),
+        runInquiry(RUNTIME_A, passwordA, ORG_A, {
+          organizationId: ORG_A,
+          vobCaseId: CASE_RACE,
+          policyCode: "FICTIONAL-E2E-ACTIVE",
+          transactionId: "txn-flow-race",
+        }),
+      ]);
+      const raceConflict = await Promise.all([
+        runInquiry(RUNTIME_A, passwordA, ORG_A, {
+          organizationId: ORG_A,
+          vobCaseId: CASE_RACE_OTHER,
+          policyCode: "FICTIONAL-E2E-PENDING",
+          transactionId: "txn-flow-race-conflict",
+        }),
+        runInquiry(RUNTIME_A, passwordA, ORG_A, {
+          organizationId: ORG_A,
+          vobCaseId: CASE_INCOMPLETE,
+          policyCode: "FICTIONAL-E2E-INCOMPLETE",
+          transactionId: "txn-flow-race-conflict",
+        }),
+      ]);
+      await assert.rejects(() =>
+        runInquiry(RUNTIME_A, passwordA, ORG_A, {
+          organizationId: ORG_A,
+          vobCaseId: MISSING_CASE,
+          policyCode: "FICTIONAL-E2E-ACTIVE",
+          transactionId: "txn-flow-missing",
+        }),
+      );
 
       assert.equal(active.status, "accepted");
       assert.equal(active.eligibilityStatus, "active");
       assert.equal(active.authorizesBilling, false);
+      assert.equal(activeReplay.status, "replay");
+      assert.equal(activeReplay.checklist, null);
       assert.equal(inactive.status, "accepted");
       assert.equal(inactive.eligibilityStatus, "inactive");
       assert.equal(inactive.authorizesBilling, false);
@@ -441,9 +523,12 @@ test(
       assert.equal(replay.checklist, null);
       assert.equal(conflict.status, "conflict");
       assert.equal(conflict.eligibilityStatus, null);
-      assert.equal(timeout.status, "retryable");
+      assert.equal(timeout.status, "human_review");
+      assert.equal(timeout.escalated, true);
+      assert.equal(timeout.attempts, 3);
       assert.equal(timeout.eligibilityStatus, null);
-      assert.equal(timeout.checklist, null);
+      assert.equal(timeout.authorizesBilling, false);
+      assert.deepEqual(timeoutDelays, [1000, 4000]);
       assert.equal(incomplete.status, "human_review");
       assert.equal(incomplete.eligibilityStatus, null);
       assert.equal(review.status, "human_review");
@@ -453,6 +538,9 @@ test(
       assert.equal(orgB.status, "accepted");
       assert.equal(orgB.eligibilityStatus, "active");
       assert.equal(orgB.authorizesBilling, false);
+      assert.deepEqual(race.map((result) => result.status).sort(), ["accepted", "replay"]);
+      assert.deepEqual(raceConflict.map((result) => result.status).sort(), ["conflict", "human_review"]);
+      assert.equal(race.every((result) => result.authorizesBilling === false), true);
 
       const state = flowState();
       assert.equal(state.sessions, 0);
@@ -463,6 +551,8 @@ test(
       const reviewCase = caseRow(state, CASE_REVIEW);
       const conflictCase = caseRow(state, CASE_CONFLICT);
       const orgBCase = caseRow(state, CASE_ORG_B);
+      const raceCase = caseRow(state, CASE_RACE);
+      const raceOtherCase = caseRow(state, CASE_RACE_OTHER);
 
       assert.equal(activeCase.eligibility_status, "active");
       assert.equal(activeCase.checklist, "complete");
@@ -488,14 +578,32 @@ test(
       }
       assert.equal(orgBCase.eligibility_status, "active");
       assert.equal(orgBCase.pa_requirement, "unknown");
+      assert.equal(orgBCase.completed, false);
       assert.equal(orgBCase.coverage_status, "pending");
+      assert.equal(raceCase.eligibility_status, "active");
+      assert.equal(raceCase.pa_requirement, "unknown");
+      assert.equal(raceCase.queue_status, "in_progress");
+      assert.equal(raceCase.completed, false);
+      assert.equal(raceOtherCase.eligibility_status, "pending");
+      assert.equal(raceOtherCase.checklist, "missing");
+      assert.equal(raceOtherCase.completed, false);
+      assert.equal(state.prior_authorizations, 0);
 
       assert.equal(attemptsFor(state, "txn-flow-inactive").length, 1);
       assert.equal(attemptsFor(state, "txn-flow-inactive")[0].vob_case_id, CASE_INACTIVE);
       assert.equal(attemptsFor(state, "txn-flow-inactive")[0].eligibility_status, "inactive");
+      assert.equal(attemptsFor(state, "txn-flow-active").length, 1);
       assert.equal(attemptsFor(state, "txn-flow-cross").length, 0);
-      assert.equal(attemptsFor(state, "txn-flow-timeout")[0].outcome, "retryable");
-      assert.equal(attemptsFor(state, "txn-flow-timeout")[0].eligibility_status, null);
+      assert.equal(attemptsFor(state, "txn-flow-missing").length, 0);
+      assert.equal(attemptsFor(state, "txn-flow-race").length, 1);
+      assert.equal(attemptsFor(state, "txn-flow-race-conflict").length, 1);
+      const timeoutAttempts = state.attempts.filter((row) =>
+        row.idempotency_key.startsWith("txn-flow-timeout"),
+      );
+      assert.equal(timeoutAttempts.length, 4);
+      assert.equal(timeoutAttempts.filter((row) => row.outcome === "retryable").length, 3);
+      assert.equal(timeoutAttempts.filter((row) => row.outcome === "human_review").length, 1);
+      assert.equal(timeoutAttempts.every((row) => row.eligibility_status === null), true);
       assert.equal(attemptsFor(state, "txn-flow-incomplete")[0].outcome, "human_review");
       assert.equal(attemptsFor(state, "txn-flow-review")[0].outcome, "human_review");
       assert.equal(
@@ -518,8 +626,17 @@ test(
       ]);
       assert.equal(auditsFor(state, CASE_ACTIVE).length, 1);
       assert.equal(auditsFor(state, CASE_ACTIVE)[0].metadata.eligibility_status, "active");
-      assert.equal(auditsFor(state, CASE_TIMEOUT)[0].metadata.outcome, "retryable");
-      assert.equal(auditsFor(state, CASE_TIMEOUT)[0].metadata.eligibility_status, undefined);
+      assert.equal(auditsFor(state, CASE_TIMEOUT).length, 4);
+      assert.equal(
+        auditsFor(state, CASE_TIMEOUT).every((row) => row.metadata.eligibility_status === undefined),
+        true,
+      );
+      assert.equal(state.exceptions.includes(CASE_TIMEOUT), true);
+      assert.equal(state.exceptions.includes(CASE_REVIEW), true);
+      assert.equal(state.exceptions.includes(CASE_INCOMPLETE), true);
+      assert.equal(state.exceptions.includes(CASE_ACTIVE), false);
+      assert.equal(state.exceptions.includes(CASE_INACTIVE), false);
+      assert.equal(state.exceptions.includes(CASE_RACE), false);
       assert.equal(auditsFor(state, CASE_CONFLICT).length, 0);
       assert.equal(auditsFor(state, CASE_ORG_B).length, 1);
 
@@ -557,7 +674,7 @@ test(
             where id in (
               '${CASE_ACTIVE}'::uuid, '${CASE_INACTIVE}'::uuid, '${CASE_TIMEOUT}'::uuid,
               '${CASE_INCOMPLETE}'::uuid, '${CASE_REVIEW}'::uuid, '${CASE_CONFLICT}'::uuid,
-              '${CASE_ORG_B}'::uuid
+              '${CASE_ORG_B}'::uuid, '${CASE_RACE}'::uuid, '${CASE_RACE_OTHER}'::uuid
             )
           )
           and not exists (

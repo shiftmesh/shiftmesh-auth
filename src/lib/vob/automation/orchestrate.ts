@@ -159,81 +159,147 @@ export function planAutomatedEligibility(input: {
  * choose the function arguments. The session then assumes eligibility_worker,
  * calls apply_automated_eligibility, resets the role, and closes the connection.
  * It does not use a staff JWT or the signed-in eligibility RPC.
+ * The connection is closed when planning, the role change, the write, or the reset fails.
  */
 export async function runAutomatedEligibility(input: {
   session: RuntimeSession;
   inquiry: EligibilityInquiry;
   receivedAt: string;
 }): Promise<AutomationRun> {
-  const plan = planAutomatedEligibility({
-    inquiry: input.inquiry,
-    receivedAt: input.receivedAt,
-    boundOrganizationId: input.session.organizationId,
-  });
-  if (plan.status !== "ready") {
-    try {
+  try {
+    const plan = planAutomatedEligibility({
+      inquiry: input.inquiry,
+      receivedAt: input.receivedAt,
+      boundOrganizationId: input.session.organizationId,
+    });
+    if (plan.status !== "ready") {
       return runFromPlan(plan);
-    } finally {
+    }
+    return await withWorkerRole(input.session, async () => {
+      try {
+        return await applyPlannedDecision(input.session, plan.apply, plan.decision);
+      } catch (error) {
+        if (isSqlState(error, "23505")) {
+          return conflictRun(plan.decision);
+        }
+        throw error;
+      }
+    });
+  } finally {
+    if (!input.session.closed) {
       await input.session.close();
     }
   }
+}
 
-  let elevated = false;
-  let result: AutomationRun | undefined;
-  let failure: unknown;
+/**
+ * Records a human-review row with no eligibility columns.
+ * Callers cannot use this to store active coverage or complete a case.
+ */
+export async function recordStaffReview(input: {
+  session: RuntimeSession;
+  inquiry: EligibilityInquiry;
+  receivedAt: string;
+  transactionId: string;
+  reason: string;
+}): Promise<AutomationRun> {
+  const decision: AutomationDecision = {
+    outcome: "human_review",
+    reason: input.reason,
+    checklist: null,
+    eligibility: null,
+  };
   try {
-    await assertSessionIdentity(input.session, {
-      sessionUser: input.session.runtimeRole,
-      currentUser: input.session.runtimeRole,
+    if (!workerScopeAllows([input.session.organizationId], input.inquiry.organizationId).ok) {
+      return runFromPlan({
+        status: "outside_worker_scope",
+        authorizesBilling: AUTOMATION_AUTHORIZES_BILLING,
+      });
+    }
+    if (
+      !isUuid(input.inquiry.organizationId) ||
+      !isUuid(input.inquiry.vobCaseId) ||
+      !isOpaqueTransactionId(input.transactionId) ||
+      input.receivedAt.trim().length === 0 ||
+      input.reason.trim().length === 0 ||
+      input.reason.length > 200
+    ) {
+      return runFromPlan({
+        status: "refused",
+        reason: "transaction_id",
+        authorizesBilling: AUTOMATION_AUTHORIZES_BILLING,
+      });
+    }
+    const apply: ApplyArguments = {
+      organizationId: input.inquiry.organizationId,
+      vobCaseId: input.inquiry.vobCaseId,
+      idempotencyKey: input.transactionId,
+      transactionId: input.transactionId,
+      adapter: SIMULATED_PAYER_ADAPTER,
+      receivedAt: input.receivedAt,
+      outcome: "human_review",
+      eligibilityStatus: null,
+      effectiveOn: null,
+      terminationOn: null,
+      coverageStatusText: null,
+      verificationSource: null,
+      referenceNumber: null,
+      reason: input.reason,
+    };
+    return await withWorkerRole(input.session, async () => {
+      try {
+        const result = await applyPlannedDecision(input.session, apply, decision);
+        if (result.status !== "human_review" && result.status !== "replay") {
+          throw new Error("Unresolved eligibility was not recorded for staff");
+        }
+        return result;
+      } catch (error) {
+        if (isSqlState(error, "23505")) {
+          return conflictRun(decision);
+        }
+        throw error;
+      }
     });
-    await input.session.query("SET ROLE eligibility_worker");
-    elevated = true;
-    await assertSessionIdentity(input.session, {
-      sessionUser: input.session.runtimeRole,
+  } finally {
+    if (!input.session.closed) {
+      await input.session.close();
+    }
+  }
+}
+
+async function withWorkerRole<T>(session: RuntimeSession, work: () => Promise<T>): Promise<T> {
+  let roleSwitchStarted = false;
+  let failure: unknown;
+  let value: T | undefined;
+  try {
+    await assertSessionIdentity(session, {
+      sessionUser: session.runtimeRole,
+      currentUser: session.runtimeRole,
+    });
+    roleSwitchStarted = true;
+    await session.query("SET ROLE eligibility_worker");
+    await assertSessionIdentity(session, {
+      sessionUser: session.runtimeRole,
       currentUser: ELIGIBILITY_WORKER_ROLE,
     });
-    const { rows } = await input.session.query(
-      APPLY_AUTOMATED_ELIGIBILITY,
-      applyParameters(plan.apply),
-    );
-    const outcome = rows[0]?.outcome;
-    if (
-      outcome !== "accepted" &&
-      outcome !== "retryable" &&
-      outcome !== "human_review" &&
-      outcome !== "replay"
-    ) {
-      throw new Error("Automated eligibility returned an unexpected outcome");
-    }
-    result = runFromOutcome(outcome, plan.decision);
+    value = await work();
   } catch (error) {
-    if (isSqlState(error, "23505")) {
-      result = {
-        status: "conflict",
-        authorizesBilling: AUTOMATION_AUTHORIZES_BILLING,
-        eligibilityStatus: null,
-        checklist: null,
-        refusal: null,
-        decision: plan.decision,
-      };
-    } else {
-      failure = error;
-    }
+    failure = error;
   } finally {
     let cleanup: unknown;
     try {
-      if (elevated && !input.session.closed) {
-        await input.session.query("RESET ROLE");
-        await assertSessionIdentity(input.session, {
-          sessionUser: input.session.runtimeRole,
-          currentUser: input.session.runtimeRole,
+      if (roleSwitchStarted && !session.closed) {
+        await session.query("RESET ROLE");
+        await assertSessionIdentity(session, {
+          sessionUser: session.runtimeRole,
+          currentUser: session.runtimeRole,
         });
       }
     } catch (error) {
       cleanup = error;
     }
     try {
-      await input.session.close();
+      await session.close();
     } catch (error) {
       cleanup ??= error;
     }
@@ -244,10 +310,39 @@ export async function runAutomatedEligibility(input: {
   if (failure) {
     throw failure;
   }
-  if (!result) {
+  if (value === undefined) {
     throw new Error("Automated eligibility did not finish");
   }
-  return result;
+  return value;
+}
+
+async function applyPlannedDecision(
+  session: RuntimeSession,
+  apply: ApplyArguments,
+  decision: AutomationDecision,
+) {
+  const { rows } = await session.query(APPLY_AUTOMATED_ELIGIBILITY, applyParameters(apply));
+  const outcome = rows[0]?.outcome;
+  if (
+    outcome !== "accepted" &&
+    outcome !== "retryable" &&
+    outcome !== "human_review" &&
+    outcome !== "replay"
+  ) {
+    throw new Error("Automated eligibility returned an unexpected outcome");
+  }
+  return runFromOutcome(outcome, decision);
+}
+
+function conflictRun(decision: AutomationDecision): AutomationRun {
+  return {
+    status: "conflict",
+    authorizesBilling: AUTOMATION_AUTHORIZES_BILLING,
+    eligibilityStatus: null,
+    checklist: null,
+    refusal: null,
+    decision,
+  };
 }
 
 function runFromPlan(plan: Exclude<AutomationPlan, { status: "ready" }>): AutomationRun {

@@ -213,6 +213,90 @@ describe("runtime session and worker role", () => {
     assert.equal(fake.queries.includes("SET ROLE eligibility_worker"), false);
   });
 
+  it("resets and closes when the role change is applied and the connection then drops", async () => {
+    const fake = fakeDatabase({ setRoleError: true });
+    const session = await openRuntimeSession({
+      runtimeRole: RUNTIME_A,
+      organizationId: ORG_A,
+      connect: async () => fake.connection,
+    });
+    await assert.rejects(
+      () =>
+        runAutomatedEligibility({
+          session,
+          inquiry: inquiry(),
+          receivedAt: RECEIVED_AT,
+        }),
+      /connection dropped/,
+    );
+    assert.equal(fake.queries.includes("RESET ROLE"), true);
+    assert.equal(fake.closed, true);
+    assert.equal(session.closed, true);
+  });
+
+  it("closes without leaving the worker role when the database write fails", async () => {
+    const fake = fakeDatabase({ code: "P0002" });
+    const session = await openRuntimeSession({
+      runtimeRole: RUNTIME_A,
+      organizationId: ORG_A,
+      connect: async () => fake.connection,
+    });
+    await assert.rejects(
+      () =>
+        runAutomatedEligibility({
+          session,
+          inquiry: inquiry(),
+          receivedAt: RECEIVED_AT,
+        }),
+      /database write failed/,
+    );
+    assert.equal(fake.currentUser, RUNTIME_A);
+    assert.equal(fake.queries.at(-1), "RESET ROLE");
+    assert.equal(fake.closed, true);
+    assert.equal(session.closed, true);
+  });
+
+  it("destroys a pooled connection instead of releasing it", async () => {
+    let released = 0;
+    const fake = fakeDatabase({});
+    const connection = Object.assign(fake.connection, {
+      async release() {
+        released += 1;
+      },
+    });
+    await assert.rejects(
+      () =>
+        openRuntimeSession({
+          runtimeRole: RUNTIME_A,
+          organizationId: ORG_A,
+          connect: async () => connection,
+        }),
+      /pool/,
+    );
+    assert.equal(released, 0);
+    assert.equal(fake.closed, true);
+  });
+
+  it("retries destroy after the first close fails", async () => {
+    const fake = fakeDatabase({ outcome: "accepted", closeFailures: 1 });
+    const session = await openRuntimeSession({
+      runtimeRole: RUNTIME_A,
+      organizationId: ORG_A,
+      connect: async () => fake.connection,
+    });
+    await assert.rejects(
+      () =>
+        runAutomatedEligibility({
+          session,
+          inquiry: inquiry(),
+          receivedAt: RECEIVED_AT,
+        }),
+      /destroy failed/,
+    );
+    assert.equal(session.closed, true);
+    assert.equal(fake.closed, true);
+  });
+
   it("closes the connection when resetting the worker role fails", async () => {
     const fake = fakeDatabase({ outcome: "retryable", resetError: true });
     const session = await openRuntimeSession({
@@ -251,11 +335,14 @@ function fakeDatabase(options: {
   code?: string;
   sessionUser?: string;
   resetError?: boolean;
+  setRoleError?: boolean;
+  closeFailures?: number;
 }) {
   const queries: string[] = [];
   const calls: Array<{ sql: string; params?: readonly unknown[] }> = [];
   let closed = false;
   let currentUser = options.sessionUser ?? RUNTIME_A;
+  let closeFailures = options.closeFailures ?? 0;
   const sessionUser = options.sessionUser ?? RUNTIME_A;
   const connection: WorkerConnection = {
     async query(sql: string, params?: readonly unknown[]): Promise<WorkerRows> {
@@ -270,6 +357,9 @@ function fakeDatabase(options: {
       if (compact === "SET ROLE eligibility_worker") {
         queries.push(compact);
         currentUser = "eligibility_worker";
+        if (options.setRoleError) {
+          throw new Error("connection dropped");
+        }
         return { rows: [] };
       }
       if (compact === "RESET ROLE") {
@@ -282,13 +372,17 @@ function fakeDatabase(options: {
       }
       if (compact.includes("apply_automated_eligibility")) {
         if (options.code) {
-          throw Object.assign(new Error("conflict"), { code: options.code });
+          throw Object.assign(new Error("database write failed"), { code: options.code });
         }
         return { rows: [{ outcome: options.outcome }] };
       }
       throw new Error(`unexpected sql: ${compact}`);
     },
     async close() {
+      if (closeFailures > 0) {
+        closeFailures -= 1;
+        throw new Error("destroy failed");
+      }
       closed = true;
     },
   };
@@ -298,6 +392,9 @@ function fakeDatabase(options: {
     calls,
     get closed() {
       return closed;
+    },
+    get currentUser() {
+      return currentUser;
     },
   };
 }

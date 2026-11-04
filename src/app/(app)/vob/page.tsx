@@ -3,8 +3,9 @@ import { PatientStatusPanel } from "@/components/patients/patient-status-panel";
 import { VobQueueHeader } from "@/components/vob/vob-queue-header";
 import { VobSummaryCards } from "@/components/vob/vob-summary-cards";
 import { VobUncoveredPatients } from "@/components/vob/vob-uncovered-patients";
+import { EligibilityExceptionQueue } from "@/components/vob/eligibility-exception-queue";
 import { VobWorkQueue } from "@/components/vob/vob-work-queue";
-import { listOrganizationVobQueue } from "@/lib/vob/read";
+import { listEligibilityExceptions, listOrganizationVobQueue } from "@/lib/vob/read";
 import {
   filterUncoveredPatients,
   filterVobPolicies,
@@ -22,7 +23,10 @@ export default async function VobQueuePage({
 }) {
   const params = await searchParams;
   const filters = parseVobQueueFilters(params);
-  const result = await listOrganizationVobQueue();
+  const [result, exceptions] = await Promise.all([
+    listOrganizationVobQueue(),
+    listEligibilityExceptions(),
+  ]);
 
   if (result.status === "unauthenticated") {
     redirect("/login");
@@ -59,6 +63,7 @@ export default async function VobQueuePage({
           again.
         </PatientStatusPanel>
       ) : null}
+      {exceptions.status === "ok" ? <EligibilityExceptionQueue items={exceptions.items} /> : null}
       {result.status === "ok" && summary ? (
         <>
           <VobSummaryCards summary={summary} />
