@@ -1,21 +1,9 @@
-import { notFound } from "next/navigation";
-import { PaDecisionPanel } from "@/components/pa/pa-decision-panel";
-import { PaDocumentationPanel } from "@/components/pa/pa-documentation-panel";
-import { PaExpirationPanel } from "@/components/pa/pa-expiration-panel";
-import { PaFollowUpPanel } from "@/components/pa/pa-follow-up-panel";
-import { PaProgress } from "@/components/pa/pa-progress";
-import { PaReauthorizationPanel } from "@/components/pa/pa-reauthorization-panel";
-import { PaRequirementPanel } from "@/components/pa/pa-requirement-panel";
-import { PaReviewPanel } from "@/components/pa/pa-review-panel";
-import { PaSubmissionPanel } from "@/components/pa/pa-submission-panel";
-import { PaUtilizationPanel } from "@/components/pa/pa-utilization-panel";
-import { PaWorkspaceHeader } from "@/components/pa/pa-workspace-header";
-import { NextActionCard } from "@/components/patients/next-action-card";
-import { getPaWorkspace, listPaIds } from "@/data/prior-authorizations";
+import { notFound, redirect } from "next/navigation";
+import { PaCaseRecord } from "@/components/pa/pa-case-record";
+import { PatientStatusPanel } from "@/components/patients/patient-status-panel";
+import { getOrganizationPriorAuthorization } from "@/lib/prior-authorization/read";
 
-export function generateStaticParams() {
-  return listPaIds().map((id) => ({ id }));
-}
+export const dynamic = "force-dynamic";
 
 export default async function PriorAuthorizationWorkspacePage({
   params,
@@ -23,31 +11,37 @@ export default async function PriorAuthorizationWorkspacePage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
-  const workspace = getPaWorkspace(id);
+  const result = await getOrganizationPriorAuthorization(id);
 
-  if (!workspace) {
+  if (result.status === "unauthenticated") {
+    redirect("/login");
+  }
+  if (result.status === "not-found") {
     notFound();
   }
-
-  const { patient, authorization } = workspace;
+  if (result.status === "restricted") {
+    return (
+      <div className="mx-auto max-w-[90rem]">
+        <PatientStatusPanel title="Prior authorization is limited to operational roles">
+          Scheduler membership does not include prior authorization cases. An administrator,
+          manager, or VOB/PA specialist in this organization can open these records.
+        </PatientStatusPanel>
+      </div>
+    );
+  }
+  if (result.status === "error" || result.status === "no-membership") {
+    return (
+      <div className="mx-auto max-w-[90rem]">
+        <PatientStatusPanel title="Prior authorization could not be loaded">
+          This case is temporarily unavailable. Refresh the page and try again.
+        </PatientStatusPanel>
+      </div>
+    );
+  }
 
   return (
-    <div className="mx-auto flex max-w-[90rem] flex-col gap-6">
-      <PaWorkspaceHeader patient={patient} authorization={authorization} />
-      <NextActionCard
-        action={authorization.nextAction}
-        lastPayerFollowUp={authorization.nextAction.lastPayerFollowUp}
-      />
-      <PaProgress authorization={authorization} />
-      <PaRequirementPanel authorization={authorization} />
-      <PaDocumentationPanel authorization={authorization} />
-      <PaReviewPanel authorization={authorization} />
-      <PaSubmissionPanel authorization={authorization} />
-      <PaFollowUpPanel authorization={authorization} />
-      <PaDecisionPanel authorization={authorization} />
-      <PaUtilizationPanel authorization={authorization} />
-      <PaExpirationPanel authorization={authorization} />
-      <PaReauthorizationPanel authorization={authorization} />
+    <div className="mx-auto max-w-[90rem]">
+      <PaCaseRecord authorization={result.authorization} />
     </div>
   );
 }
