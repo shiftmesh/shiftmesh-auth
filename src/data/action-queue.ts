@@ -3,6 +3,7 @@ import { getPatientById } from "@/data/patients";
 import { priorAuthorizationCases } from "@/data/prior-authorizations";
 import { vobRecords } from "@/data/vob";
 import { parseOperationalDate } from "@/lib/authorization-display";
+import { PA_QUEUE_HREF } from "@/lib/prior-authorization/navigation";
 import { vobDestination } from "@/lib/vob/navigation";
 import type { ActionPriority, DashboardMetric } from "@/types/dashboard";
 import type {
@@ -209,7 +210,7 @@ function paActions(): StaffAction[] {
       dueKind: dueKindFromLabel(record.dueDate),
       priority: record.priority,
       status: record.queueStatus,
-      href: `/prior-authorizations/${record.id}`,
+      href: PA_QUEUE_HREF,
     });
   }
   return rows;

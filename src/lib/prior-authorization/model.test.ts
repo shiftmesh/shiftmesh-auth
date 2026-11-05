@@ -1,9 +1,13 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  approvedUnitsLabel,
   decisionLabel,
   filterPaQueue,
+  hasPayerDecision,
   interpretPaQueue,
+  priorAuthorizationCounts,
+  queueStatusLabel,
   unitsLabel,
 } from "./model.ts";
 
@@ -174,5 +178,81 @@ describe("prior authorization read model", () => {
     assert.equal(filterPaQueue(result.cases, "medication").length, 1);
     assert.equal(filterPaQueue(result.cases, "PA-1001").length, 1);
     assert.equal(filterPaQueue(result.cases, "SM-1001").length, 2);
+  });
+
+  it("counts a placeholder decision with an absent decision as no current decision", () => {
+    const result = interpretPaQueue({
+      organizationId: ORG,
+      cases: [
+        authorizationCase(),
+        authorizationCase({ id: CASE_DENIED, case_code: "PA-1002" }),
+      ],
+      patients: [patient()],
+      decisions: [
+        {
+          id: "decision-none",
+          organization_id: ORG,
+          prior_authorization_case_id: CASE_DENIED,
+          kind: "none",
+          decision_on: null,
+          effective_on: null,
+          expiration_on: null,
+          approved_units: 0,
+        },
+      ],
+      utilization: [],
+      truncated: false,
+    });
+    assert.equal(result.ok, true);
+    if (!result.ok) {
+      return;
+    }
+    const placeholder = result.cases.find((item) => item.caseCode === "PA-1002");
+    assert.equal(hasPayerDecision(placeholder?.decision ?? null), false);
+    assert.equal(decisionLabel(placeholder?.decision ?? null), "No decision recorded");
+    assert.equal(approvedUnitsLabel(placeholder?.decision ?? null), "Not recorded");
+    assert.equal(priorAuthorizationCounts(result.cases).withoutCurrentDecision, 2);
+    assert.equal(priorAuthorizationCounts(result.cases).denials, 0);
+  });
+
+  it("keeps a denial denied when the workflow stage and queue status say approved", () => {
+    const result = interpretPaQueue({
+      organizationId: ORG,
+      cases: [
+        authorizationCase({
+          id: CASE_DENIED,
+          case_code: "PA-1002",
+          queue_status: "approved",
+          current_stage: 8,
+        }),
+      ],
+      patients: [patient()],
+      decisions: [
+        {
+          id: "decision-denied",
+          organization_id: ORG,
+          prior_authorization_case_id: CASE_DENIED,
+          kind: "denied",
+          decision_on: "2026-11-02",
+          effective_on: null,
+          expiration_on: null,
+          approved_units: 0,
+        },
+      ],
+      utilization: [],
+      truncated: false,
+    });
+    assert.equal(result.ok, true);
+    if (!result.ok) {
+      return;
+    }
+    const authorization = result.cases[0];
+    assert.equal(authorization?.stage, 8);
+    assert.equal(authorization?.stageLabel, "Reauthorization");
+    assert.equal(queueStatusLabel(authorization?.queueStatus ?? "documentation_required"), "Approved");
+    assert.equal(decisionLabel(authorization?.decision ?? null), "Denied");
+    assert.equal(approvedUnitsLabel(authorization?.decision ?? null), "0");
+    assert.equal(priorAuthorizationCounts(result.cases).denials, 1);
+    assert.equal(priorAuthorizationCounts(result.cases).withoutCurrentDecision, 0);
   });
 });

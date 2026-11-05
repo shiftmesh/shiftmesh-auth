@@ -222,6 +222,26 @@ export function decisionLabel(decision: PaDecisionRead | null) {
   }
 }
 
+/** A payer decision is approved, partial, or denied. kind none is only a stored placeholder. */
+export function hasPayerDecision(decision: PaDecisionRead | null): decision is PaDecisionRead {
+  return decision !== null && decision.kind !== "none";
+}
+
+export function approvedUnitsLabel(decision: PaDecisionRead | null) {
+  if (!hasPayerDecision(decision)) {
+    return NOT_RECORDED;
+  }
+  return String(decision.approvedUnits);
+}
+
+export function priorAuthorizationCounts(cases: readonly { decision: PaDecisionRead | null }[]) {
+  return {
+    total: cases.length,
+    withoutCurrentDecision: cases.filter((item) => !hasPayerDecision(item.decision)).length,
+    denials: cases.filter((item) => item.decision?.kind === "denied").length,
+  };
+}
+
 export function unitsLabel(value: number | null) {
   return value === null ? NOT_RECORDED : String(value);
 }

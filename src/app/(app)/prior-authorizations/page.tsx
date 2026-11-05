@@ -3,7 +3,8 @@ import { PaLiveQueue } from "@/components/pa/pa-live-queue";
 import { PaQueueHeader } from "@/components/pa/pa-queue-header";
 import { PatientStatusPanel } from "@/components/patients/patient-status-panel";
 import { MetricCard } from "@/components/dashboard/metric-card";
-import { filterPaQueue } from "@/lib/prior-authorization/model";
+import { OrganizationRecordNotice } from "@/components/layout/organization-record-notice";
+import { filterPaQueue, priorAuthorizationCounts } from "@/lib/prior-authorization/model";
 import { listOrganizationPriorAuthorizations } from "@/lib/prior-authorization/read";
 
 export const dynamic = "force-dynamic";
@@ -26,10 +27,7 @@ export default async function PriorAuthorizationsPage({
   return (
     <div className="mx-auto flex max-w-[90rem] flex-col gap-8">
       <PaQueueHeader query={q} />
-      <p className="text-sm text-slate-500">
-        Organization records from the signed-in account. Use fictional development records
-        only. No real patient information.
-      </p>
+      <OrganizationRecordNotice subject="Organization records" />
       {result.status === "restricted" ? (
         <PatientStatusPanel title="Prior authorization is limited to operational roles">
           Scheduler membership does not include prior authorization cases. An administrator,
@@ -63,26 +61,27 @@ export default async function PriorAuthorizationsPage({
   );
 }
 
-function summarize(cases: { decision: { kind: string } | null }[]) {
+function summarize(cases: Parameters<typeof priorAuthorizationCounts>[0]) {
+  const counts = priorAuthorizationCounts(cases);
   return {
     total: {
       id: "pa-total",
       label: "Cases",
-      value: String(cases.length),
+      value: String(counts.total),
       supportingText: "Prior authorization episodes in this organization",
       tone: "neutral" as const,
     },
     missingDecision: {
       id: "pa-missing-decision",
       label: "No current decision",
-      value: String(cases.filter((item) => item.decision === null).length),
-      supportingText: "Missing decisions are not approvals",
+      value: String(counts.withoutCurrentDecision),
+      supportingText: "Absent rows and placeholder decisions are not approvals",
       tone: "attention" as const,
     },
     denials: {
       id: "pa-denials",
       label: "Denied",
-      value: String(cases.filter((item) => item.decision?.kind === "denied").length),
+      value: String(counts.denials),
       supportingText: "Stored denials have zero approved units",
       tone: "negative" as const,
     },

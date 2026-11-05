@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { OperationalBadge } from "@/components/patients/operational-badge";
 import {
+  approvedUnitsLabel,
   decisionLabel,
   queueStatusLabel,
   recordedDateLabel,
@@ -36,8 +37,8 @@ export function PaLiveQueue({
       <header className="mb-5">
         <h2 className="text-lg font-semibold text-slate-900">Prior authorization cases</h2>
         <p className="mt-1 text-[15px] text-slate-600">
-          Requirement, stage, and units come from stored rows. A missing decision is not an
-          approval.
+          Authorization status, workflow stage, and the payer decision stay separate. A missing
+          or placeholder decision is not an approval.
         </p>
       </header>
       <div className="overflow-x-auto">
@@ -102,7 +103,7 @@ export function PaLiveQueue({
                   {recordedDateLabel(authorization.decision?.expirationOn ?? null)}
                 </td>
                 <td className="py-3.5 pr-4 align-middle tabular-nums text-slate-800">
-                  {unitsLabel(authorization.decision?.approvedUnits ?? null)}
+                  {approvedUnitsLabel(authorization.decision)}
                 </td>
                 <td className="py-3.5 align-middle tabular-nums text-slate-800">
                   {unitsLabel(authorization.usedUnits)}

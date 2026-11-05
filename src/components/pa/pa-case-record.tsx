@@ -1,5 +1,6 @@
 import Link from "next/link";
 import {
+  approvedUnitsLabel,
   decisionLabel,
   queueStatusLabel,
   recordedDateLabel,
@@ -22,7 +23,7 @@ export function PaCaseRecord({ authorization }: { authorization: PaQueueCase }) 
     ["Decision date", recordedDateLabel(authorization.decision?.decisionOn ?? null)],
     ["Effective", recordedDateLabel(authorization.decision?.effectiveOn ?? null)],
     ["Expires", recordedDateLabel(authorization.decision?.expirationOn ?? null)],
-    ["Approved units", unitsLabel(authorization.decision?.approvedUnits ?? null)],
+    ["Approved units", approvedUnitsLabel(authorization.decision)],
     ["Used units", unitsLabel(authorization.usedUnits)],
   ];
 
@@ -37,7 +38,8 @@ export function PaCaseRecord({ authorization }: { authorization: PaQueueCase }) 
         {authorization.caseCode}
       </h1>
       <p className="mt-2 max-w-2xl text-[15px] leading-6 text-slate-600">
-        Stored authorization facts for this organization. A missing decision is not an approval
+        Stored authorization facts for this organization. Queue status and workflow stage do
+        not change the payer decision. A missing or placeholder decision is not an approval
         and does not authorize billing.
       </p>
       <dl className="mt-6 grid gap-4 sm:grid-cols-2">
