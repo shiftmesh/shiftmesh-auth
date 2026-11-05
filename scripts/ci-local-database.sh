@@ -44,8 +44,11 @@ end $$;
 grant eligibility_worker_definer to postgres;
 SQL
 
-docker cp "$migration" supabase_db_workspace:/tmp/phase3c2-ci.sql
-docker exec supabase_db_workspace psql -U postgres -d postgres -v ON_ERROR_STOP=1 -q -f /tmp/phase3c2-ci.sql
+applied="$(docker exec supabase_db_workspace psql -U postgres -d postgres -tAc "select (to_regprocedure('public.apply_automated_eligibility(uuid,uuid,text,text,text,timestamptz,text,public.eligibility_status,date,date,text,text,text,text)') is not null)::text")"
+if [ "$applied" != "true" ]; then
+  docker cp "$migration" supabase_db_workspace:/tmp/phase3c2-ci.sql
+  docker exec supabase_db_workspace psql -U postgres -d postgres -v ON_ERROR_STOP=1 -q -f /tmp/phase3c2-ci.sql
+fi
 
 api_url="$(supabase status -o env | awk -F= '/^API_URL=/ { gsub(/"/, "", $2); print $2 }')"
 case "$api_url" in

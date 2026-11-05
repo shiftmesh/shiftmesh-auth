@@ -142,7 +142,7 @@ function cleanupLocalFlow() {
           '${RUNTIME_B}'
         )
       loop
-        execute format('revoke %I from %I', membership.role_name, membership.member_name);
+        execute format('revoke %I from %I cascade', membership.role_name, membership.member_name);
       end loop;
     end;
     $revoke_members$;

@@ -51,6 +51,27 @@ function cleanupLocalRoles() {
     drop table if exists public.eligibility_automation_evidence;
     drop table if exists public.eligibility_automation_attempts;
     drop table if exists app_private.eligibility_worker_scopes;
+    drop function if exists app_private.assert_eligibility_runtime_scope();
+    do $drop_worker_roles$
+    begin
+      if exists (
+        select 1
+        from pg_auth_members granted
+        join pg_roles role_name on role_name.oid = granted.roleid
+        join pg_roles member_name on member_name.oid = granted.member
+        where role_name.rolname = 'eligibility_worker_definer'
+          and member_name.rolname = 'postgres'
+      ) then
+        revoke eligibility_worker_definer from postgres cascade;
+      end if;
+      if exists (select 1 from pg_roles where rolname = 'eligibility_worker') then
+        execute 'drop owned by eligibility_worker';
+      end if;
+      if exists (select 1 from pg_roles where rolname = 'eligibility_worker_definer') then
+        execute 'drop owned by eligibility_worker_definer';
+      end if;
+    end;
+    $drop_worker_roles$;
     drop role if exists eligibility_runtime_orga;
     drop role if exists eligibility_runtime_orgb;
     drop role if exists eligibility_runtime_extra;
