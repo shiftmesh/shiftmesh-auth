@@ -3,7 +3,9 @@ import { NOT_RECORDED, formatCoverageDate, isCalendarDate } from "@/lib/patients
 export const PA_LIST_LIMIT = 1000;
 
 export const PA_CASE_COLUMNS =
-  "id, organization_id, case_code, patient_id, service_name, queue_status, current_stage, pa_requirement, due_on, submitted, submitted_at, priority, updated_at";
+  "id, organization_id, case_code, patient_id, coverage_id, payer_name, service_name, queue_status, current_stage, pa_requirement, due_on, submitted, submitted_at, priority, updated_at";
+
+export const PA_COVERAGE_FACT_COLUMNS = "id, organization_id, payer_name, plan_type";
 
 export const PA_PATIENT_COLUMNS =
   "id, organization_id, patient_code, display_name, program";
@@ -61,8 +63,12 @@ export type PaDecisionRead = {
 
 export type PaQueueCase = {
   id: string;
+  organizationId: string;
   caseCode: string;
   patientId: string;
+  coverageId: string | null;
+  payerName: string | null;
+  planType: string | null;
   patientCode: string;
   patientName: string;
   program: string;
@@ -298,8 +304,12 @@ function mapCase(value: unknown, organizationId: string) {
   }
   return {
     id: row.id,
+    organizationId,
     caseCode: row.case_code,
     patientId: row.patient_id,
+    coverageId: typeof row.coverage_id === "string" ? row.coverage_id : null,
+    payerName: textOrNull(row.payer_name),
+    planType: null,
     serviceName: row.service_name,
     stage: row.current_stage,
     stageLabel: PA_STAGE_LABELS[row.current_stage],
@@ -362,6 +372,10 @@ function mapUtilization(value: unknown, organizationId: string) {
     caseId: row.prior_authorization_case_id,
     usedUnits: row.used_units,
   };
+}
+
+function textOrNull(value: unknown) {
+  return typeof value === "string" && value.trim().length > 0 ? value.trim() : null;
 }
 
 function record(value: unknown) {
