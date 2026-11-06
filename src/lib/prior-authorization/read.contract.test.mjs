@@ -16,3 +16,12 @@ test("prior authorization reads stay inside the signed-in organization", () => {
   assert.doesNotMatch(source, /authorization_number/);
   assert.doesNotMatch(source, /member_id/);
 });
+
+test("one case is loaded by its code instead of the truncated queue", () => {
+  const detail = source.slice(source.indexOf("export async function getOrganizationPriorAuthorization"));
+  assert.doesNotMatch(detail, /listOrganizationPriorAuthorizations/);
+  assert.doesNotMatch(detail, /PA_LIST_LIMIT/);
+  assert.match(detail, /eq\("case_code", caseCode\)/);
+  assert.match(detail, /eq\("organization_id", access\.organizationId\)/);
+  assert.match(detail, /maybeSingle\(\)/);
+});

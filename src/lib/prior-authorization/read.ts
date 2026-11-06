@@ -124,16 +124,81 @@ export async function getOrganizationPriorAuthorization(
     return { status: "not-found" };
   }
 
-  const listed = await listOrganizationPriorAuthorizations();
-  if (listed.status !== "ok") {
-    return { status: listed.status };
+  const access = await resolvePaAccess();
+  if (access.status !== "ok") {
+    return { status: access.status };
   }
 
-  const authorization = listed.cases.find((item) => item.caseCode === caseCode);
-  if (!authorization) {
+  const supabase = await openPaClient();
+  if (!supabase) {
+    return { status: "error" };
+  }
+
+  const caseRow = await supabase
+    .from("prior_authorization_cases")
+    .select(PA_CASE_COLUMNS)
+    .eq("organization_id", access.organizationId)
+    .eq("case_code", caseCode)
+    .maybeSingle();
+
+  if (caseRow.error) {
+    return { status: "error" };
+  }
+  if (!caseRow.data) {
     return { status: "not-found" };
   }
-  return { status: "ok", authorization };
+
+  const patientId = textField(caseRow.data, "patient_id");
+  const caseId = textField(caseRow.data, "id");
+  if (!patientId || !caseId) {
+    return { status: "error" };
+  }
+
+  const [patient, decisions, utilization] = await Promise.all([
+    supabase
+      .from("patients")
+      .select(PA_PATIENT_COLUMNS)
+      .eq("organization_id", access.organizationId)
+      .eq("id", patientId)
+      .maybeSingle(),
+    supabase
+      .from("pa_decisions")
+      .select(PA_DECISION_COLUMNS)
+      .eq("organization_id", access.organizationId)
+      .eq("prior_authorization_case_id", caseId)
+      .is("superseded_at", null),
+    supabase
+      .from("pa_utilization")
+      .select(PA_UTILIZATION_COLUMNS)
+      .eq("organization_id", access.organizationId)
+      .eq("prior_authorization_case_id", caseId),
+  ]);
+
+  if (patient.error || decisions.error || utilization.error) {
+    return { status: "error" };
+  }
+
+  const interpreted = interpretPaQueue({
+    organizationId: access.organizationId,
+    cases: [caseRow.data],
+    patients: patient.data ? [patient.data] : [],
+    decisions: decisions.data ?? [],
+    utilization: utilization.data ?? [],
+    truncated: false,
+  });
+  if (!interpreted.ok || interpreted.cases.length !== 1) {
+    return { status: "error" };
+  }
+
+  return { status: "ok", authorization: interpreted.cases[0] };
+}
+
+function textField(value: unknown, key: string) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return "";
+  }
+  const field = (value as Record<string, unknown>)[key];
+  return typeof field === "string" ? field : "";
 }
 
 function uniqueIds(rows: unknown[], key: string) {
