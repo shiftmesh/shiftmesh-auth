@@ -8,14 +8,22 @@ import {
   unitsLabel,
   type PaQueueCase,
 } from "@/lib/prior-authorization/model";
+import { inquiryFromStoredCase, proposeRequirement } from "@/lib/prior-authorization/requirement/evaluate";
+import { requirementAnswerLabel } from "@/components/pa/pa-requirement-exceptions";
 
 export function PaCaseRecord({ authorization }: { authorization: PaQueueCase }) {
+  const proposal = proposeRequirement({
+    boundOrganizationId: authorization.organizationId,
+    evaluatedAt: new Date().toISOString(),
+    inquiry: inquiryFromStoredCase(authorization),
+  });
   const fields = [
     ["Patient", `${authorization.patientName} (${authorization.patientCode})`],
     ["Program", authorization.program],
     ["Service", authorization.serviceName],
     ["Stage", `${authorization.stage}. ${authorization.stageLabel}`],
-    ["Requirement", requirementLabel(authorization.requirement)],
+    ["Stored requirement", requirementLabel(authorization.requirement)],
+    ["Proposed requirement", requirementAnswerLabel(proposal.answer)],
     ["Authorization status", queueStatusLabel(authorization.queueStatus)],
     ["Decision", decisionLabel(authorization.decision)],
     ["Due", recordedDateLabel(authorization.dueOn)],
@@ -50,6 +58,11 @@ export function PaCaseRecord({ authorization }: { authorization: PaQueueCase }) 
           </div>
         ))}
       </dl>
+      <p className="mt-6 max-w-2xl text-sm leading-6 text-slate-600">
+        {proposal.reason} Rule {proposal.ruleId ?? "not recorded"}, version{" "}
+        {proposal.ruleVersion ?? "not recorded"}. This proposal does not submit the case,
+        record approval, or authorize billing.
+      </p>
     </section>
   );
 }

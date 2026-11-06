@@ -4,7 +4,9 @@ import { PaQueueHeader } from "@/components/pa/pa-queue-header";
 import { PatientStatusPanel } from "@/components/patients/patient-status-panel";
 import { MetricCard } from "@/components/dashboard/metric-card";
 import { OrganizationRecordNotice } from "@/components/layout/organization-record-notice";
-import { filterPaQueue, priorAuthorizationCounts } from "@/lib/prior-authorization/model";
+import { PaRequirementExceptions } from "@/components/pa/pa-requirement-exceptions";
+import { filterPaQueue, priorAuthorizationCounts, type PaQueueCase } from "@/lib/prior-authorization/model";
+import { inquiryFromStoredCase, proposeRequirement } from "@/lib/prior-authorization/requirement/evaluate";
 import { listOrganizationPriorAuthorizations } from "@/lib/prior-authorization/read";
 
 export const dynamic = "force-dynamic";
@@ -23,6 +25,7 @@ export default async function PriorAuthorizationsPage({
 
   const rows = result.status === "ok" ? filterPaQueue(result.cases, q) : [];
   const summary = result.status === "ok" ? summarize(result.cases) : null;
+  const proposals = result.status === "ok" ? requirementProposals(result.cases) : [];
 
   return (
     <div className="mx-auto flex max-w-[90rem] flex-col gap-8">
@@ -54,11 +57,24 @@ export default async function PriorAuthorizationsPage({
             <MetricCard metric={summary.missingDecision} />
             <MetricCard metric={summary.denials} />
           </section>
+          <PaRequirementExceptions items={proposals} />
           <PaLiveQueue rows={rows} organizationEmpty={result.cases.length === 0} />
         </>
       ) : null}
     </div>
   );
+}
+
+function requirementProposals(cases: readonly PaQueueCase[]) {
+  const evaluatedAt = new Date().toISOString();
+  return cases.map((item) => ({
+    caseCode: item.caseCode,
+    proposal: proposeRequirement({
+      boundOrganizationId: item.organizationId,
+      evaluatedAt,
+      inquiry: inquiryFromStoredCase(item),
+    }),
+  }));
 }
 
 function summarize(cases: Parameters<typeof priorAuthorizationCounts>[0]) {

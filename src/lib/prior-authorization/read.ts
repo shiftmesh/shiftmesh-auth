@@ -1,6 +1,7 @@
 import { getOperatorContext } from "@/lib/auth/membership";
 import {
   PA_CASE_COLUMNS,
+  PA_COVERAGE_FACT_COLUMNS,
   PA_DECISION_COLUMNS,
   PA_LIST_LIMIT,
   PA_PATIENT_COLUMNS,
@@ -8,6 +9,7 @@ import {
   canonicalPaCode,
   interpretPaQueue,
   type PaCaseReadResult,
+  type PaQueueCase,
   type PaQueueReadResult,
 } from "@/lib/prior-authorization/model";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
@@ -111,7 +113,7 @@ export async function listOrganizationPriorAuthorizations(): Promise<PaQueueRead
 
   return {
     status: "ok",
-    cases: interpreted.cases,
+    cases: await attachCoverageFacts(supabase, access.organizationId, interpreted.cases),
     truncated: cases.count > cases.data.length,
   };
 }
@@ -190,7 +192,57 @@ export async function getOrganizationPriorAuthorization(
     return { status: "error" };
   }
 
-  return { status: "ok", authorization: interpreted.cases[0] };
+  const [authorization] = await attachCoverageFacts(supabase, access.organizationId, interpreted.cases);
+  if (!authorization) {
+    return { status: "error" };
+  }
+  return { status: "ok", authorization };
+}
+
+async function attachCoverageFacts(
+  supabase: NonNullable<Awaited<ReturnType<typeof openPaClient>>>,
+  organizationId: string,
+  cases: PaQueueCase[],
+) {
+  const coverageIds = [
+    ...new Set(cases.flatMap((item) => (item.coverageId ? [item.coverageId] : []))),
+  ];
+  if (coverageIds.length === 0) {
+    return cases;
+  }
+  const coverages = await supabase
+    .from("insurance_coverages")
+    .select(PA_COVERAGE_FACT_COLUMNS)
+    .eq("organization_id", organizationId)
+    .in("id", coverageIds);
+  if (coverages.error || !Array.isArray(coverages.data)) {
+    return cases;
+  }
+  const byId = new Map<string, { payerName: string | null; planType: string | null }>();
+  for (const row of coverages.data) {
+    if (!row || typeof row !== "object" || Array.isArray(row)) {
+      continue;
+    }
+    const record = row as Record<string, unknown>;
+    if (record.organization_id !== organizationId || typeof record.id !== "string") {
+      continue;
+    }
+    byId.set(record.id, {
+      payerName: typeof record.payer_name === "string" ? record.payer_name : null,
+      planType: typeof record.plan_type === "string" ? record.plan_type : null,
+    });
+  }
+  return cases.map((item) => {
+    const coverage = item.coverageId ? byId.get(item.coverageId) : undefined;
+    if (!coverage) {
+      return item;
+    }
+    return {
+      ...item,
+      payerName: item.payerName ?? coverage.payerName,
+      planType: coverage.planType,
+    };
+  });
 }
 
 function textField(value: unknown, key: string) {
