@@ -50,6 +50,13 @@ if [ "$applied" != "true" ]; then
   docker exec supabase_db_workspace psql -U postgres -d postgres -v ON_ERROR_STOP=1 -q -f /tmp/phase3c2-ci.sql
 fi
 
+# The worker file grants CREATE so ownership can be assigned. Apply the
+# later revoke again here because this script loads that file after
+# supabase start, which would otherwise leave the privilege in place.
+revoke_migration="supabase/migrations/20261106231500_revoke_eligibility_worker_definer_schema_create.sql"
+docker cp "$revoke_migration" supabase_db_workspace:/tmp/phase3c2-revoke-create.sql
+docker exec supabase_db_workspace psql -U postgres -d postgres -v ON_ERROR_STOP=1 -q -f /tmp/phase3c2-revoke-create.sql
+
 api_url="$(supabase status -o env | awk -F= '/^API_URL=/ { gsub(/"/, "", $2); print $2 }')"
 case "$api_url" in
   http://127.0.0.1:*|http://localhost:*) ;;

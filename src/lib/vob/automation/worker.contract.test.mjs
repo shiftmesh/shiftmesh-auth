@@ -118,3 +118,20 @@ test("table writes belong to the definer and the worker cannot update cases dire
   assert.match(migration, /grant usage, create on schema public to eligibility_worker_definer/);
   assert.match(migration, /revoke admin option for eligibility_worker_definer from postgres/);
 });
+
+test("a later migration revokes schema creation without editing the applied file", () => {
+  const revoke = readFileSync(
+    "supabase/migrations/20261106231500_revoke_eligibility_worker_definer_schema_create.sql",
+    "utf8",
+  );
+  assert.match(revoke, /revoke create on schema public from eligibility_worker_definer/);
+  assert.match(revoke, /revoke create on schema public from eligibility_worker/);
+  assert.match(revoke, /rolname = 'eligibility_worker_definer'/);
+  assert.doesNotMatch(revoke, /grant create on schema public/i);
+  assert.doesNotMatch(revoke, /create role /i);
+  assert.doesNotMatch(revoke, /create table /i);
+  assert.match(
+    migration,
+    /grant usage, create on schema public to eligibility_worker_definer/,
+  );
+});

@@ -14,6 +14,8 @@ assertDisposableLocalDatabase({
 
 const DATABASE = "supabase_db_workspace";
 const MIGRATION = "supabase/migrations/20261103220000_automated_eligibility_worker.sql";
+const REVOKE_CREATE =
+  "supabase/migrations/20261106231500_revoke_eligibility_worker_definer_schema_create.sql";
 
 function localDatabaseReady() {
   try {
@@ -107,6 +109,7 @@ test(
         grant eligibility_worker_definer to postgres;
       `);
       execFileSync("docker", ["cp", MIGRATION, `${DATABASE}:/tmp/phase3c2-worker.sql`]);
+      execFileSync("docker", ["cp", REVOKE_CREATE, `${DATABASE}:/tmp/phase3c2-revoke-create.sql`]);
       execFileSync("docker", ["cp", sqlPath, `${DATABASE}:/tmp/phase3c2-worker-proof.sql`]);
       const output = execFileSync(
         "docker",
@@ -179,6 +182,13 @@ test(
         "runtime-execute|passed|false",
         "worker-schema|passed|false",
         "definer-schema|passed|true",
+        "definer-public-create|passed|false",
+        "worker-public-create|passed|false",
+        "runtime-public-create|passed|false",
+        "worker-inherits-definer|passed|false",
+        "runtime-inherits-definer|passed|false",
+        "worker-create|passed|42501",
+        "definer-create|passed|42501",
         "scheduler-evidence|passed|0",
         "operational-evidence|passed|1",
         "function-definer|passed|true",
@@ -193,6 +203,7 @@ test(
         "rm",
         "-f",
         "/tmp/phase3c2-worker.sql",
+        "/tmp/phase3c2-revoke-create.sql",
         "/tmp/phase3c2-worker-proof.sql",
       ]);
       rmSync(directory, { recursive: true, force: true });
@@ -212,6 +223,7 @@ function proofSql() {
   return String.raw`
 begin;
 \i /tmp/phase3c2-worker.sql
+\i /tmp/phase3c2-revoke-create.sql
 create temp table review_results (
   check_name text primary key,
   outcome text not null,
@@ -450,6 +462,26 @@ begin
          has_schema_privilege('eligibility_worker_definer', 'app_private', 'usage')::text
   where has_schema_privilege('eligibility_worker_definer', 'app_private', 'usage');
   insert into review_results
+  select 'definer-public-create', 'passed',
+         has_schema_privilege('eligibility_worker_definer', 'public', 'create')::text
+  where not has_schema_privilege('eligibility_worker_definer', 'public', 'create');
+  insert into review_results
+  select 'worker-public-create', 'passed',
+         has_schema_privilege('eligibility_worker', 'public', 'create')::text
+  where not has_schema_privilege('eligibility_worker', 'public', 'create');
+  insert into review_results
+  select 'runtime-public-create', 'passed',
+         has_schema_privilege('eligibility_runtime_orga', 'public', 'create')::text
+  where not has_schema_privilege('eligibility_runtime_orga', 'public', 'create');
+  insert into review_results
+  select 'worker-inherits-definer', 'passed',
+         pg_catalog.pg_has_role('eligibility_worker', 'eligibility_worker_definer', 'member')::text
+  where not pg_catalog.pg_has_role('eligibility_worker', 'eligibility_worker_definer', 'member');
+  insert into review_results
+  select 'runtime-inherits-definer', 'passed',
+         pg_catalog.pg_has_role('eligibility_runtime_orga', 'eligibility_worker_definer', 'member')::text
+  where not pg_catalog.pg_has_role('eligibility_runtime_orga', 'eligibility_worker_definer', 'member');
+  insert into review_results
   select 'function-definer', 'passed', prosecdef::text
   from pg_catalog.pg_proc
   where proname = 'apply_automated_eligibility' and prosecdef;
@@ -569,6 +601,11 @@ select
   coverage_inactive::text as coverage_inactive
 from fixture \gset
 
+savepoint definer_create_check;
+set local role eligibility_worker_definer;
+select pg_temp.capture('create table public.eligibility_definer_should_not_create(id integer)') as definer_create \gset
+rollback to savepoint definer_create_check;
+
 savepoint runtime_a;
 set local session authorization eligibility_runtime_orga;
 set local role eligibility_worker;
@@ -576,6 +613,7 @@ select pg_temp.capture('update public.vob_cases set eligibility_status = ''activ
 select pg_temp.capture('update public.vob_checklist_items set status = ''complete''') as checklist_update \gset
 select pg_temp.capture('select 1 from app_private.eligibility_worker_scopes') as scope_read \gset
 select pg_temp.capture('set role eligibility_worker_definer') as set_definer \gset
+select pg_temp.capture('create table public.eligibility_worker_should_not_create(id integer)') as worker_create \gset
 select pg_temp.capture('select public.save_vob_eligibility(null, null, ''active'', null, null, null, null, null, false)') as worker_human_rpc \gset
 reset role;
 select pg_temp.capture($q$select public.apply_automated_eligibility(null, null, 'txn-norole', 'txn-norole', 'simulated-payer', timestamptz '2026-11-03 18:00:00+00', 'human_review', null, null, null, null, null, null, 'no role')$q$) as runtime_without_role \gset
@@ -671,6 +709,8 @@ insert into review_results values
   ('checklist-update', 'passed', :'checklist_update'),
   ('scope-read', 'passed', :'scope_read'),
   ('set-definer', 'passed', :'set_definer'),
+  ('worker-create', 'passed', :'worker_create'),
+  ('definer-create', 'passed', :'definer_create'),
   ('worker-human-rpc', 'passed', :'worker_human_rpc'),
   ('runtime-without-role', 'passed', :'runtime_without_role'),
   ('inactive-accept', 'passed', :'inactive_accept'),
