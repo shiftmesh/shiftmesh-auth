@@ -7,7 +7,8 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test": "node --experimental-strip-types --import ./src/test/register.mjs --test src/lib/env.test.ts src/lib/patients/coverage.test.ts src/lib/vob/model.test.ts src/lib/vob/navigation.test.ts src/lib/vob/start-verification.contract.test.mjs src/lib/vob/eligibility.test.ts src/lib/vob/eligibility.contract.test.mjs src/lib/vob/eligibility.rpc.integration.test.mjs src/lib/prior-authorization/model.test.ts src/lib/prior-authorization/read.contract.test.mjs src/lib/prior-authorization/read.integration.test.mjs",
+    "typecheck": "next typegen && tsc --noEmit",
+    "test": "node --experimental-strip-types --import ./src/test/register.mjs --test src/lib/ci/typecheck-order.test.mjs src/lib/env.test.ts src/lib/patients/coverage.test.ts src/lib/vob/model.test.ts src/lib/vob/navigation.test.ts src/lib/vob/start-verification.contract.test.mjs src/lib/vob/eligibility.test.ts src/lib/vob/eligibility.contract.test.mjs src/lib/vob/eligibility.rpc.integration.test.mjs src/lib/prior-authorization/model.test.ts src/lib/prior-authorization/read.contract.test.mjs src/lib/prior-authorization/read.integration.test.mjs",
     "test:e2e": "node scripts/run-local-e2e.mjs"
   },
   "dependencies": {
