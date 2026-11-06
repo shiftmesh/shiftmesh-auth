@@ -3,12 +3,14 @@ import {
   PA_CASE_COLUMNS,
   PA_COVERAGE_FACT_COLUMNS,
   PA_DECISION_COLUMNS,
+  PA_DOCUMENT_FACT_COLUMNS,
   PA_LIST_LIMIT,
   PA_PATIENT_COLUMNS,
   PA_UTILIZATION_COLUMNS,
   canonicalPaCode,
   interpretPaQueue,
   type PaCaseReadResult,
+  type PaDocumentIndicator,
   type PaQueueCase,
   type PaQueueReadResult,
 } from "@/lib/prior-authorization/model";
@@ -113,7 +115,11 @@ export async function listOrganizationPriorAuthorizations(): Promise<PaQueueRead
 
   return {
     status: "ok",
-    cases: await attachCoverageFacts(supabase, access.organizationId, interpreted.cases),
+    cases: await attachDocumentFacts(
+      supabase,
+      access.organizationId,
+      await attachCoverageFacts(supabase, access.organizationId, interpreted.cases),
+    ),
     truncated: cases.count > cases.data.length,
   };
 }
@@ -192,11 +198,67 @@ export async function getOrganizationPriorAuthorization(
     return { status: "error" };
   }
 
-  const [authorization] = await attachCoverageFacts(supabase, access.organizationId, interpreted.cases);
+  const [authorization] = await attachDocumentFacts(
+    supabase,
+    access.organizationId,
+    await attachCoverageFacts(supabase, access.organizationId, interpreted.cases),
+  );
   if (!authorization) {
     return { status: "error" };
   }
   return { status: "ok", authorization };
+}
+
+async function attachDocumentFacts(
+  supabase: NonNullable<Awaited<ReturnType<typeof openPaClient>>>,
+  organizationId: string,
+  cases: PaQueueCase[],
+) {
+  if (cases.length === 0) return cases;
+  const caseIds = cases.map((item) => item.id);
+  const documents = await supabase
+    .from("pa_document_items")
+    .select(PA_DOCUMENT_FACT_COLUMNS)
+    .eq("organization_id", organizationId)
+    .in("prior_authorization_case_id", caseIds);
+  if (documents.error || !Array.isArray(documents.data)) {
+    return cases;
+  }
+  const byCase = new Map<string, PaDocumentIndicator[]>();
+  for (const row of documents.data) {
+    const indicator = mapDocumentIndicator(row, organizationId);
+    if (!indicator) continue;
+    const list = byCase.get(indicator.caseId) ?? [];
+    list.push(indicator.item);
+    byCase.set(indicator.caseId, list);
+  }
+  return cases.map((item) => ({
+    ...item,
+    documentItems: byCase.get(item.id) ?? [],
+  }));
+}
+
+function mapDocumentIndicator(value: unknown, organizationId: string) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const row = value as Record<string, unknown>;
+  if (row.organization_id !== organizationId) return null;
+  if (typeof row.id !== "string" || typeof row.prior_authorization_case_id !== "string") return null;
+  if (typeof row.item_code !== "string" || !row.item_code.trim()) return null;
+  const status = documentStatus(row.status);
+  if (!status) return null;
+  return {
+    caseId: row.prior_authorization_case_id,
+    item: {
+      reference: row.id,
+      itemCode: row.item_code.trim(),
+      status,
+    },
+  };
+}
+
+function documentStatus(value: unknown): PaDocumentIndicator["status"] | null {
+  if (value === "complete" || value === "missing" || value === "not_required") return value;
+  return null;
 }
 
 async function attachCoverageFacts(
