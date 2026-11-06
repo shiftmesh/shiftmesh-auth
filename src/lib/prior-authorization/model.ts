@@ -16,6 +16,9 @@ export const PA_DECISION_COLUMNS =
 export const PA_UTILIZATION_COLUMNS =
   "id, organization_id, prior_authorization_case_id, used_units";
 
+export const PA_DOCUMENT_FACT_COLUMNS =
+  "id, organization_id, prior_authorization_case_id, item_code, status";
+
 const PA_CODE = /^PA-[0-9]+$/;
 
 export const PA_QUEUE_STATUSES = [
@@ -61,6 +64,12 @@ export type PaDecisionRead = {
   approvedUnits: number;
 };
 
+export type PaDocumentIndicator = {
+  reference: string;
+  itemCode: string;
+  status: "complete" | "missing" | "not_required";
+};
+
 export type PaQueueCase = {
   id: string;
   organizationId: string;
@@ -81,6 +90,7 @@ export type PaQueueCase = {
   submittedAt: string | null;
   decision: PaDecisionRead | null;
   usedUnits: number | null;
+  documentItems: PaDocumentIndicator[] | null;
 };
 
 export type PaQueueReadResult =
@@ -317,6 +327,7 @@ function mapCase(value: unknown, organizationId: string) {
     queueStatus: row.queue_status,
     dueOn,
     submittedAt,
+    documentItems: [],
   };
 }
 

@@ -8,10 +8,29 @@ import {
   unitsLabel,
   type PaQueueCase,
 } from "@/lib/prior-authorization/model";
+import {
+  proposeDocumentation,
+  unavailableDocumentation,
+} from "@/lib/prior-authorization/documentation/evaluate";
 import { inquiryFromStoredCase, proposeRequirement } from "@/lib/prior-authorization/requirement/evaluate";
 import { requirementAnswerLabel } from "@/components/pa/pa-requirement-exceptions";
 
 export function PaCaseRecord({ authorization }: { authorization: PaQueueCase }) {
+  const evaluatedAt = new Date().toISOString();
+  const documentation =
+    authorization.documentItems === null
+      ? unavailableDocumentation(authorization.organizationId, evaluatedAt)
+      : proposeDocumentation({
+          boundOrganizationId: authorization.organizationId,
+          evaluatedAt,
+          inquiry: {
+            organizationId: authorization.organizationId,
+            serviceName: authorization.serviceName,
+            procedureCode: null,
+            serviceDate: null,
+            documents: authorization.documentItems,
+          },
+        });
   const proposal = proposeRequirement({
     boundOrganizationId: authorization.organizationId,
     evaluatedAt: new Date().toISOString(),
@@ -60,8 +79,9 @@ export function PaCaseRecord({ authorization }: { authorization: PaQueueCase }) 
       </dl>
       <p className="mt-6 max-w-2xl text-sm leading-6 text-slate-600">
         {proposal.reason} Rule {proposal.ruleId ?? "not recorded"}, version{" "}
-        {proposal.ruleVersion ?? "not recorded"}. This proposal does not submit the case,
-        record approval, or authorize billing.
+        {proposal.ruleVersion ?? "not recorded"}. Documentation readiness is{" "}
+        {documentation.readiness}. {documentation.reason} Neither result submits the case,
+        records approval, or authorizes billing.
       </p>
     </section>
   );

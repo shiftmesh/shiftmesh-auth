@@ -4,8 +4,10 @@ import { PaQueueHeader } from "@/components/pa/pa-queue-header";
 import { PatientStatusPanel } from "@/components/patients/patient-status-panel";
 import { MetricCard } from "@/components/dashboard/metric-card";
 import { OrganizationRecordNotice } from "@/components/layout/organization-record-notice";
+import { PaDocumentationExceptions } from "@/components/pa/pa-documentation-exceptions";
 import { PaRequirementExceptions } from "@/components/pa/pa-requirement-exceptions";
 import { filterPaQueue, priorAuthorizationCounts, type PaQueueCase } from "@/lib/prior-authorization/model";
+import { readinessForStoredCases } from "@/lib/prior-authorization/documentation/evaluate";
 import { inquiryFromStoredCase, proposeRequirement } from "@/lib/prior-authorization/requirement/evaluate";
 import { listOrganizationPriorAuthorizations } from "@/lib/prior-authorization/read";
 
@@ -26,6 +28,8 @@ export default async function PriorAuthorizationsPage({
   const rows = result.status === "ok" ? filterPaQueue(result.cases, q) : [];
   const summary = result.status === "ok" ? summarize(result.cases) : null;
   const proposals = result.status === "ok" ? requirementProposals(result.cases) : [];
+  const documentation =
+    result.status === "ok" ? readinessForStoredCases(result.cases, new Date().toISOString()) : null;
 
   return (
     <div className="mx-auto flex max-w-[90rem] flex-col gap-8">
@@ -58,6 +62,14 @@ export default async function PriorAuthorizationsPage({
             <MetricCard metric={summary.denials} />
           </section>
           <PaRequirementExceptions items={proposals} />
+          {documentation?.status === "unavailable" ? (
+            <PatientStatusPanel title="Documentation indicators could not be loaded">
+              Readiness is unknown. This is not an empty checklist and it is not a complete record.
+            </PatientStatusPanel>
+          ) : null}
+          {documentation?.status === "ready" ? (
+            <PaDocumentationExceptions items={documentation.items} />
+          ) : null}
           <PaLiveQueue rows={rows} organizationEmpty={result.cases.length === 0} />
         </>
       ) : null}

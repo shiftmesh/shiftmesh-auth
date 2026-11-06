@@ -3,6 +3,7 @@ import {
   PA_CASE_COLUMNS,
   PA_COVERAGE_FACT_COLUMNS,
   PA_DECISION_COLUMNS,
+  PA_DOCUMENT_FACT_COLUMNS,
   PA_LIST_LIMIT,
   PA_PATIENT_COLUMNS,
   PA_UTILIZATION_COLUMNS,
@@ -12,6 +13,7 @@ import {
   type PaQueueCase,
   type PaQueueReadResult,
 } from "@/lib/prior-authorization/model";
+import { interpretDocumentRows } from "@/lib/prior-authorization/documentation/indicators";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 
 /**
@@ -113,7 +115,11 @@ export async function listOrganizationPriorAuthorizations(): Promise<PaQueueRead
 
   return {
     status: "ok",
-    cases: await attachCoverageFacts(supabase, access.organizationId, interpreted.cases),
+    cases: await attachDocumentFacts(
+      supabase,
+      access.organizationId,
+      await attachCoverageFacts(supabase, access.organizationId, interpreted.cases),
+    ),
     truncated: cases.count > cases.data.length,
   };
 }
@@ -192,11 +198,43 @@ export async function getOrganizationPriorAuthorization(
     return { status: "error" };
   }
 
-  const [authorization] = await attachCoverageFacts(supabase, access.organizationId, interpreted.cases);
+  const [authorization] = await attachDocumentFacts(
+    supabase,
+    access.organizationId,
+    await attachCoverageFacts(supabase, access.organizationId, interpreted.cases),
+  );
   if (!authorization) {
     return { status: "error" };
   }
   return { status: "ok", authorization };
+}
+
+async function attachDocumentFacts(
+  supabase: NonNullable<Awaited<ReturnType<typeof openPaClient>>>,
+  organizationId: string,
+  cases: PaQueueCase[],
+) {
+  if (cases.length === 0) return cases;
+  const documents = await supabase
+    .from("pa_document_items")
+    .select(PA_DOCUMENT_FACT_COLUMNS)
+    .eq("organization_id", organizationId)
+    .in(
+      "prior_authorization_case_id",
+      cases.map((item) => item.id),
+    );
+  const interpreted = interpretDocumentRows({
+    organizationId,
+    failed: Boolean(documents.error),
+    rows: documents.data,
+  });
+  if (!interpreted.ok) {
+    return cases.map((item) => ({ ...item, documentItems: null }));
+  }
+  return cases.map((item) => ({
+    ...item,
+    documentItems: interpreted.byCase.get(item.id) ?? [],
+  }));
 }
 
 async function attachCoverageFacts(
