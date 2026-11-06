@@ -32,5 +32,6 @@ test("document reads keep item codes and opaque references only", () => {
   assert.match(columns, /status/);
   assert.doesNotMatch(columns, /name/);
   assert.match(readSource, /PA_DOCUMENT_FACT_COLUMNS/);
+  assert.match(readSource, /documentItems: null/);
   assert.doesNotMatch(readSource, /from\("pa_document_items"\)[\s\S]{0,180}\.insert\(/);
 });

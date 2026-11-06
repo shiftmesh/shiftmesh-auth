@@ -90,7 +90,7 @@ export type PaQueueCase = {
   submittedAt: string | null;
   decision: PaDecisionRead | null;
   usedUnits: number | null;
-  documentItems: PaDocumentIndicator[];
+  documentItems: PaDocumentIndicator[] | null;
 };
 
 export type PaQueueReadResult =

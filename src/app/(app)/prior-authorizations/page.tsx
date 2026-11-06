@@ -7,7 +7,7 @@ import { OrganizationRecordNotice } from "@/components/layout/organization-recor
 import { PaDocumentationExceptions } from "@/components/pa/pa-documentation-exceptions";
 import { PaRequirementExceptions } from "@/components/pa/pa-requirement-exceptions";
 import { filterPaQueue, priorAuthorizationCounts, type PaQueueCase } from "@/lib/prior-authorization/model";
-import { proposeDocumentation } from "@/lib/prior-authorization/documentation/evaluate";
+import { readinessForStoredCases } from "@/lib/prior-authorization/documentation/evaluate";
 import { inquiryFromStoredCase, proposeRequirement } from "@/lib/prior-authorization/requirement/evaluate";
 import { listOrganizationPriorAuthorizations } from "@/lib/prior-authorization/read";
 
@@ -28,7 +28,8 @@ export default async function PriorAuthorizationsPage({
   const rows = result.status === "ok" ? filterPaQueue(result.cases, q) : [];
   const summary = result.status === "ok" ? summarize(result.cases) : null;
   const proposals = result.status === "ok" ? requirementProposals(result.cases) : [];
-  const documentation = result.status === "ok" ? documentationProposals(result.cases) : [];
+  const documentation =
+    result.status === "ok" ? readinessForStoredCases(result.cases, new Date().toISOString()) : null;
 
   return (
     <div className="mx-auto flex max-w-[90rem] flex-col gap-8">
@@ -61,30 +62,19 @@ export default async function PriorAuthorizationsPage({
             <MetricCard metric={summary.denials} />
           </section>
           <PaRequirementExceptions items={proposals} />
-          <PaDocumentationExceptions items={documentation} />
+          {documentation?.status === "unavailable" ? (
+            <PatientStatusPanel title="Documentation indicators could not be loaded">
+              Readiness is unknown. This is not an empty checklist and it is not a complete record.
+            </PatientStatusPanel>
+          ) : null}
+          {documentation?.status === "ready" ? (
+            <PaDocumentationExceptions items={documentation.items} />
+          ) : null}
           <PaLiveQueue rows={rows} organizationEmpty={result.cases.length === 0} />
         </>
       ) : null}
     </div>
   );
-}
-
-function documentationProposals(cases: readonly PaQueueCase[]) {
-  const evaluatedAt = new Date().toISOString();
-  return cases.map((item) => ({
-    caseCode: item.caseCode,
-    proposal: proposeDocumentation({
-      boundOrganizationId: item.organizationId,
-      evaluatedAt,
-      inquiry: {
-        organizationId: item.organizationId,
-        serviceName: item.serviceName,
-        procedureCode: null,
-        serviceDate: null,
-        documents: item.documentItems,
-      },
-    }),
-  }));
 }
 
 function requirementProposals(cases: readonly PaQueueCase[]) {

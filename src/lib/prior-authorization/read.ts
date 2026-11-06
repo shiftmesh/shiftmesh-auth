@@ -10,10 +10,10 @@ import {
   canonicalPaCode,
   interpretPaQueue,
   type PaCaseReadResult,
-  type PaDocumentIndicator,
   type PaQueueCase,
   type PaQueueReadResult,
 } from "@/lib/prior-authorization/model";
+import { interpretDocumentRows } from "@/lib/prior-authorization/documentation/indicators";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 
 /**
@@ -215,50 +215,26 @@ async function attachDocumentFacts(
   cases: PaQueueCase[],
 ) {
   if (cases.length === 0) return cases;
-  const caseIds = cases.map((item) => item.id);
   const documents = await supabase
     .from("pa_document_items")
     .select(PA_DOCUMENT_FACT_COLUMNS)
     .eq("organization_id", organizationId)
-    .in("prior_authorization_case_id", caseIds);
-  if (documents.error || !Array.isArray(documents.data)) {
-    return cases;
-  }
-  const byCase = new Map<string, PaDocumentIndicator[]>();
-  for (const row of documents.data) {
-    const indicator = mapDocumentIndicator(row, organizationId);
-    if (!indicator) continue;
-    const list = byCase.get(indicator.caseId) ?? [];
-    list.push(indicator.item);
-    byCase.set(indicator.caseId, list);
+    .in(
+      "prior_authorization_case_id",
+      cases.map((item) => item.id),
+    );
+  const interpreted = interpretDocumentRows({
+    organizationId,
+    failed: Boolean(documents.error),
+    rows: documents.data,
+  });
+  if (!interpreted.ok) {
+    return cases.map((item) => ({ ...item, documentItems: null }));
   }
   return cases.map((item) => ({
     ...item,
-    documentItems: byCase.get(item.id) ?? [],
+    documentItems: interpreted.byCase.get(item.id) ?? [],
   }));
-}
-
-function mapDocumentIndicator(value: unknown, organizationId: string) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const row = value as Record<string, unknown>;
-  if (row.organization_id !== organizationId) return null;
-  if (typeof row.id !== "string" || typeof row.prior_authorization_case_id !== "string") return null;
-  if (typeof row.item_code !== "string" || !row.item_code.trim()) return null;
-  const status = documentStatus(row.status);
-  if (!status) return null;
-  return {
-    caseId: row.prior_authorization_case_id,
-    item: {
-      reference: row.id,
-      itemCode: row.item_code.trim(),
-      status,
-    },
-  };
-}
-
-function documentStatus(value: unknown): PaDocumentIndicator["status"] | null {
-  if (value === "complete" || value === "missing" || value === "not_required") return value;
-  return null;
 }
 
 async function attachCoverageFacts(

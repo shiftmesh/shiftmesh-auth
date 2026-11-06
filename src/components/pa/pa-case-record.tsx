@@ -8,22 +8,29 @@ import {
   unitsLabel,
   type PaQueueCase,
 } from "@/lib/prior-authorization/model";
-import { proposeDocumentation } from "@/lib/prior-authorization/documentation/evaluate";
+import {
+  proposeDocumentation,
+  unavailableDocumentation,
+} from "@/lib/prior-authorization/documentation/evaluate";
 import { inquiryFromStoredCase, proposeRequirement } from "@/lib/prior-authorization/requirement/evaluate";
 import { requirementAnswerLabel } from "@/components/pa/pa-requirement-exceptions";
 
 export function PaCaseRecord({ authorization }: { authorization: PaQueueCase }) {
-  const documentation = proposeDocumentation({
-    boundOrganizationId: authorization.organizationId,
-    evaluatedAt: new Date().toISOString(),
-    inquiry: {
-      organizationId: authorization.organizationId,
-      serviceName: authorization.serviceName,
-      procedureCode: null,
-      serviceDate: null,
-      documents: authorization.documentItems,
-    },
-  });
+  const evaluatedAt = new Date().toISOString();
+  const documentation =
+    authorization.documentItems === null
+      ? unavailableDocumentation(authorization.organizationId, evaluatedAt)
+      : proposeDocumentation({
+          boundOrganizationId: authorization.organizationId,
+          evaluatedAt,
+          inquiry: {
+            organizationId: authorization.organizationId,
+            serviceName: authorization.serviceName,
+            procedureCode: null,
+            serviceDate: null,
+            documents: authorization.documentItems,
+          },
+        });
   const proposal = proposeRequirement({
     boundOrganizationId: authorization.organizationId,
     evaluatedAt: new Date().toISOString(),

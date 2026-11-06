@@ -130,6 +130,60 @@ export function proposeDocumentation(input: {
   });
 }
 
+export function unavailableDocumentation(
+  organizationId: string,
+  evaluatedAt: string,
+): DocumentationProposal {
+  return {
+    organizationId,
+    readiness: "unknown",
+    exception: "unknown",
+    reason: "Documentation indicators could not be loaded. Readiness is unknown.",
+    missingItemCodes: [],
+    ruleId: null,
+    ruleVersion: null,
+    evidenceReferences: [],
+    evaluatedAt,
+    adapterId: simulatedDocumentationAdapter.id,
+    ...CLOSED,
+  };
+}
+
+export function readinessForStoredCases(
+  cases: readonly {
+    caseCode: string;
+    organizationId: string;
+    serviceName: string;
+    documentItems: readonly DocumentIndicator[] | null;
+  }[],
+  evaluatedAt: string,
+  adapter?: DocumentationRuleAdapter,
+):
+  | { status: "unavailable" }
+  | { status: "ready"; items: { caseCode: string; proposal: DocumentationProposal }[] } {
+  if (cases.some((item) => item.documentItems === null)) {
+    return { status: "unavailable" };
+  }
+  return {
+    status: "ready",
+    items: cases.map((item) => ({
+      caseCode: item.caseCode,
+      proposal: proposeDocumentation({
+        boundOrganizationId: item.organizationId,
+        evaluatedAt,
+        adapter,
+        inquiry: {
+          organizationId: item.organizationId,
+          serviceName: item.serviceName,
+          procedureCode: null,
+          serviceDate: null,
+          documents: item.documentItems ?? [],
+        },
+      }),
+    })),
+  };
+}
+
 export function staffDocumentationExceptions(
   items: readonly { caseCode: string; proposal: DocumentationProposal }[],
 ) {
