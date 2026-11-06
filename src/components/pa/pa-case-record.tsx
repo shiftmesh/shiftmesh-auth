@@ -1,0 +1,55 @@
+import Link from "next/link";
+import {
+  approvedUnitsLabel,
+  decisionLabel,
+  queueStatusLabel,
+  recordedDateLabel,
+  requirementLabel,
+  unitsLabel,
+  type PaQueueCase,
+} from "@/lib/prior-authorization/model";
+
+export function PaCaseRecord({ authorization }: { authorization: PaQueueCase }) {
+  const fields = [
+    ["Patient", `${authorization.patientName} (${authorization.patientCode})`],
+    ["Program", authorization.program],
+    ["Service", authorization.serviceName],
+    ["Stage", `${authorization.stage}. ${authorization.stageLabel}`],
+    ["Requirement", requirementLabel(authorization.requirement)],
+    ["Authorization status", queueStatusLabel(authorization.queueStatus)],
+    ["Decision", decisionLabel(authorization.decision)],
+    ["Due", recordedDateLabel(authorization.dueOn)],
+    ["Submitted", recordedDateLabel(authorization.submittedAt)],
+    ["Decision date", recordedDateLabel(authorization.decision?.decisionOn ?? null)],
+    ["Effective", recordedDateLabel(authorization.decision?.effectiveOn ?? null)],
+    ["Expires", recordedDateLabel(authorization.decision?.expirationOn ?? null)],
+    ["Approved units", approvedUnitsLabel(authorization.decision)],
+    ["Used units", unitsLabel(authorization.usedUnits)],
+  ];
+
+  return (
+    <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
+      <p className="text-sm text-slate-500">
+        <Link href="/prior-authorizations" className="underline underline-offset-4">
+          Prior authorizations
+        </Link>
+      </p>
+      <h1 className="mt-3 text-3xl font-semibold tracking-tight text-slate-900">
+        {authorization.caseCode}
+      </h1>
+      <p className="mt-2 max-w-2xl text-[15px] leading-6 text-slate-600">
+        Stored authorization facts for this organization. Queue status and workflow stage do
+        not change the payer decision. A missing or placeholder decision is not an approval
+        and does not authorize billing.
+      </p>
+      <dl className="mt-6 grid gap-4 sm:grid-cols-2">
+        {fields.map(([label, value]) => (
+          <div key={label}>
+            <dt className="text-xs font-medium tracking-wide text-slate-500 uppercase">{label}</dt>
+            <dd className="mt-1 text-[15px] text-slate-900">{value}</dd>
+          </div>
+        ))}
+      </dl>
+    </section>
+  );
+}

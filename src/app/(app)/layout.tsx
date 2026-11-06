@@ -3,7 +3,7 @@ import { redirect } from "next/navigation";
 import { AuthPanel, SignOutForm } from "@/components/auth/auth-panel";
 import { AppShell } from "@/components/layout/app-shell";
 import { getOperatorContext } from "@/lib/auth/membership";
-import { getSupabasePublicEnv } from "@/lib/env";
+import { getSupabasePublicEnv, usesLocalDevelopmentDatabase } from "@/lib/env";
 
 export const dynamic = "force-dynamic";
 
@@ -56,6 +56,7 @@ export default async function AuthenticatedLayout({
       displayName={lookup.operator.displayName}
       roleLabel={lookup.operator.roleLabel}
       organizationName={lookup.operator.organizationDisplayName}
+      localDevelopment={usesLocalDevelopmentDatabase()}
     >
       {children}
     </AppShell>

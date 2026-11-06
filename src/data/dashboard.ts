@@ -1,3 +1,4 @@
+import { PA_QUEUE_HREF } from "@/lib/prior-authorization/navigation";
 import { VOB_WORK_QUEUE_HREF } from "@/lib/vob/navigation";
 import type {
   DashboardActionItem,
@@ -78,7 +79,7 @@ export const dashboardActionQueue: DashboardActionItem[] = [
     owner: "Taylor Smith",
     dueLabel: "Overdue",
     dueKind: "overdue",
-    actionHref: "/prior-authorizations/PA-1004",
+    actionHref: PA_QUEUE_HREF,
   },
   {
     id: "aq-sophia-bennett",
@@ -90,7 +91,7 @@ export const dashboardActionQueue: DashboardActionItem[] = [
     owner: "Alex Morgan",
     dueLabel: "Today",
     dueKind: "today",
-    actionHref: "/prior-authorizations/PA-1005",
+    actionHref: PA_QUEUE_HREF,
   },
   {
     id: "aq-maria-thompson",
@@ -114,7 +115,7 @@ export const dashboardActionQueue: DashboardActionItem[] = [
     owner: "Jordan Lee",
     dueLabel: "Oct 9",
     dueKind: "upcoming",
-    actionHref: "/prior-authorizations/PA-1003",
+    actionHref: PA_QUEUE_HREF,
   },
   {
     id: "aq-daniel-brooks",
@@ -126,7 +127,7 @@ export const dashboardActionQueue: DashboardActionItem[] = [
     owner: "Alex Morgan",
     dueLabel: "Today",
     dueKind: "today",
-    actionHref: "/prior-authorizations/PA-1002",
+    actionHref: PA_QUEUE_HREF,
   },
 ];
 
