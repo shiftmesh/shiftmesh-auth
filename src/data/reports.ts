@@ -7,6 +7,7 @@ import {
 import { getPatientById } from "@/data/patients";
 import { paRosterMetrics, priorAuthorizationCases } from "@/data/prior-authorizations";
 import { vobRecords, vobRosterMetrics } from "@/data/vob";
+import { PA_QUEUE_HREF } from "@/lib/prior-authorization/navigation";
 import { PA_FOLLOW_UP_DAYS } from "@/types/prior-authorization";
 import type { ActionPriority } from "@/types/dashboard";
 import type { ReportDateRange, ReportsSnapshot } from "@/types/reports";
@@ -131,7 +132,7 @@ export function getReportsSnapshot(range: ReportDateRange = "month"): ReportsSna
             ? "Low units remaining"
             : "Expiring soon"
         : "Utilization / expiration risk",
-      href: `/prior-authorizations/${record.id}`,
+      href: PA_QUEUE_HREF,
       alert:
         record.expirationAlert === "critical"
           ? "Critical"

@@ -17,6 +17,8 @@ const child = spawnSync(
     "--test",
     "src/lib/vob/automation/worker.security.integration.test.mjs",
     "src/lib/vob/automation/orchestrate.integration.test.mjs",
+    "src/lib/vob/eligibility.rpc.integration.test.mjs",
+    "src/lib/prior-authorization/read.integration.test.mjs",
   ],
   {
     stdio: "inherit",

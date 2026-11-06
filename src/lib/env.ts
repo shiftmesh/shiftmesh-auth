@@ -57,3 +57,18 @@ export function getSupabasePublicEnv(): SupabasePublicEnv {
 
   return { ok: true, url, publishableKey };
 }
+
+/** Local Supabase on this machine. Hosted project URLs are not local development. */
+export function isLoopbackSupabaseUrl(url: string) {
+  try {
+    const hostname = new URL(url).hostname;
+    return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "[::1]";
+  } catch {
+    return false;
+  }
+}
+
+export function usesLocalDevelopmentDatabase() {
+  const env = getSupabasePublicEnv();
+  return env.ok && isLoopbackSupabaseUrl(env.url);
+}

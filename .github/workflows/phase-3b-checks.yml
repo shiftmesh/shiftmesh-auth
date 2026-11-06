@@ -28,7 +28,8 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
-      - run: npx tsc --noEmit
+      # LayoutProps is generated. A clean runner has no .next/types until typegen.
+      - run: npm run typecheck
       - run: npm run lint
       - run: npm run build
 

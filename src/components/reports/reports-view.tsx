@@ -121,7 +121,7 @@ export function ReportsView({ report }: { report: ReportsSnapshot }) {
                 href={item.href}
                 className="text-sm font-medium text-[#0c2340] underline-offset-2 hover:underline"
               >
-                Open Case
+                {caseLinkLabel(item.href, "Open Case")}
               </Link>
             </li>
           ))}

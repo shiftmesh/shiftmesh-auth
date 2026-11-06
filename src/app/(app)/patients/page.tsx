@@ -3,6 +3,7 @@ import { PatientStatusPanel } from "@/components/patients/patient-status-panel";
 import { PatientSummaryCards } from "@/components/patients/patient-summary-cards";
 import { PatientTable } from "@/components/patients/patient-table";
 import { PatientsHeader } from "@/components/patients/patients-header";
+import { OrganizationRecordNotice } from "@/components/layout/organization-record-notice";
 import { listOrganizationPatients } from "@/lib/patients/read";
 
 export const dynamic = "force-dynamic";
@@ -22,10 +23,7 @@ export default async function PatientsPage({
   return (
     <div className="mx-auto flex max-w-[90rem] flex-col gap-8">
       <PatientsHeader query={result.status === "ok" ? result.query : q} />
-      <p className="text-sm text-slate-500">
-        Organization roster from the signed-in account. Use fictional development records
-        only. No real patient information.
-      </p>
+      <OrganizationRecordNotice subject="Organization roster" />
       {result.status === "restricted" ? (
         <PatientStatusPanel title="Patient records are limited to operational roles">
           Scheduler membership does not include the patient roster. An administrator,

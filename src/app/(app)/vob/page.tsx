@@ -5,6 +5,7 @@ import { VobSummaryCards } from "@/components/vob/vob-summary-cards";
 import { VobUncoveredPatients } from "@/components/vob/vob-uncovered-patients";
 import { EligibilityExceptionQueue } from "@/components/vob/eligibility-exception-queue";
 import { VobWorkQueue } from "@/components/vob/vob-work-queue";
+import { OrganizationRecordNotice } from "@/components/layout/organization-record-notice";
 import { listEligibilityExceptions, listOrganizationVobQueue } from "@/lib/vob/read";
 import {
   filterUncoveredPatients,
@@ -47,10 +48,7 @@ export default async function VobQueuePage({
           The case was not opened. Check your access and policy status, then try again. If this persists, contact your administrator.
         </PatientStatusPanel>
       ) : null}
-      <p className="text-sm text-slate-500">
-        Organization records from the signed-in account. Use fictional development records
-        only. No real patient information.
-      </p>
+      <OrganizationRecordNotice subject="Organization records" />
       {result.status === "restricted" ? (
         <PatientStatusPanel title="Verification of benefits is limited to operational roles">
           Scheduler membership does not include the VOB queue. An administrator, manager,

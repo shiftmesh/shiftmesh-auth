@@ -9,6 +9,7 @@ type SidebarProps = {
   displayName: string;
   roleLabel: string;
   organizationName: string;
+  localDevelopment: boolean;
 };
 
 function isActivePath(href: string, pathname: string) {
@@ -22,6 +23,7 @@ export function Sidebar({
   displayName,
   roleLabel,
   organizationName,
+  localDevelopment,
 }: SidebarProps) {
   const pathname = usePathname();
 
@@ -67,10 +69,12 @@ export function Sidebar({
             Sign out
           </button>
         </form>
+        {localDevelopment ? (
+          <p className="mt-3 text-[11px] leading-4 text-slate-400">
+            Local development. Fictional records only. No real PHI.
+          </p>
+        ) : null}
       </div>
-      <p className="px-4 pb-3 text-[11px] text-slate-400">
-        Fictional demo data · No real PHI
-      </p>
     </aside>
   );
 }

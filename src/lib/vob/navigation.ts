@@ -1,5 +1,7 @@
+import { PA_QUEUE_HREF } from "@/lib/prior-authorization/navigation";
+
 /**
- * Fictional Reports and Action Queue rows do not carry a live VOB case code.
+ * Sample Reports and Action Queue rows do not carry a live case code.
  * A missing or non-canonical code opens the work queue instead of a workspace.
  */
 
@@ -15,5 +17,11 @@ export function vobDestination(vobCode: string | null | undefined) {
 }
 
 export function caseLinkLabel(href: string, caseLabel: string) {
-  return href === VOB_WORK_QUEUE_HREF ? "VOB queue" : caseLabel;
+  if (href === VOB_WORK_QUEUE_HREF) {
+    return "VOB queue";
+  }
+  if (href === PA_QUEUE_HREF) {
+    return "Prior authorization queue";
+  }
+  return caseLabel;
 }

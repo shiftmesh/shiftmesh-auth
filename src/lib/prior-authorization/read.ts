@@ -1,0 +1,216 @@
+import { getOperatorContext } from "@/lib/auth/membership";
+import {
+  PA_CASE_COLUMNS,
+  PA_DECISION_COLUMNS,
+  PA_LIST_LIMIT,
+  PA_PATIENT_COLUMNS,
+  PA_UTILIZATION_COLUMNS,
+  canonicalPaCode,
+  interpretPaQueue,
+  type PaCaseReadResult,
+  type PaQueueReadResult,
+} from "@/lib/prior-authorization/model";
+import { createServerSupabaseClient } from "@/lib/supabase/server";
+
+/**
+ * Server-only prior authorization reads for the signed-in organization.
+ * Uses the cookie session and publishable key. No service-role client and no writes.
+ * Selects omit authorization numbers, member identifiers, and clinical notes.
+ */
+
+type Access =
+  | { status: "ok"; organizationId: string }
+  | { status: "restricted" }
+  | { status: "error" }
+  | { status: "unauthenticated" }
+  | { status: "no-membership" };
+
+async function resolvePaAccess(): Promise<Access> {
+  const lookup = await getOperatorContext();
+  if (lookup.status !== "ok") {
+    return { status: lookup.status };
+  }
+  if (lookup.operator.role === "scheduler") {
+    return { status: "restricted" };
+  }
+  return { status: "ok", organizationId: lookup.operator.organizationId };
+}
+
+async function openPaClient() {
+  try {
+    return await createServerSupabaseClient();
+  } catch {
+    return null;
+  }
+}
+
+export async function listOrganizationPriorAuthorizations(): Promise<PaQueueReadResult> {
+  const access = await resolvePaAccess();
+  if (access.status !== "ok") {
+    return { status: access.status };
+  }
+
+  const supabase = await openPaClient();
+  if (!supabase) {
+    return { status: "error" };
+  }
+
+  const cases = await supabase
+    .from("prior_authorization_cases")
+    .select(PA_CASE_COLUMNS, { count: "exact" })
+    .eq("organization_id", access.organizationId)
+    .order("case_code", { ascending: true })
+    .limit(PA_LIST_LIMIT);
+
+  if (cases.error || !Array.isArray(cases.data) || cases.count === null) {
+    return { status: "error" };
+  }
+
+  const patientIds = uniqueIds(cases.data, "patient_id");
+  const caseIds = uniqueIds(cases.data, "id");
+  const [patients, decisions, utilization] = await Promise.all([
+    patientIds.length === 0
+      ? Promise.resolve({ data: [] as unknown[], error: null })
+      : supabase
+          .from("patients")
+          .select(PA_PATIENT_COLUMNS)
+          .eq("organization_id", access.organizationId)
+          .in("id", patientIds),
+    caseIds.length === 0
+      ? Promise.resolve({ data: [] as unknown[], error: null })
+      : supabase
+          .from("pa_decisions")
+          .select(PA_DECISION_COLUMNS)
+          .eq("organization_id", access.organizationId)
+          .is("superseded_at", null)
+          .in("prior_authorization_case_id", caseIds),
+    caseIds.length === 0
+      ? Promise.resolve({ data: [] as unknown[], error: null })
+      : supabase
+          .from("pa_utilization")
+          .select(PA_UTILIZATION_COLUMNS)
+          .eq("organization_id", access.organizationId)
+          .in("prior_authorization_case_id", caseIds),
+  ]);
+
+  if (patients.error || decisions.error || utilization.error) {
+    return { status: "error" };
+  }
+
+  const interpreted = interpretPaQueue({
+    organizationId: access.organizationId,
+    cases: cases.data,
+    patients: patients.data,
+    decisions: decisions.data,
+    utilization: utilization.data,
+    truncated: cases.count > cases.data.length,
+  });
+  if (!interpreted.ok) {
+    return { status: "error" };
+  }
+
+  return {
+    status: "ok",
+    cases: interpreted.cases,
+    truncated: cases.count > cases.data.length,
+  };
+}
+
+export async function getOrganizationPriorAuthorization(
+  rawCode: string,
+): Promise<PaCaseReadResult> {
+  const caseCode = canonicalPaCode(rawCode);
+  if (!caseCode) {
+    return { status: "not-found" };
+  }
+
+  const access = await resolvePaAccess();
+  if (access.status !== "ok") {
+    return { status: access.status };
+  }
+
+  const supabase = await openPaClient();
+  if (!supabase) {
+    return { status: "error" };
+  }
+
+  const caseRow = await supabase
+    .from("prior_authorization_cases")
+    .select(PA_CASE_COLUMNS)
+    .eq("organization_id", access.organizationId)
+    .eq("case_code", caseCode)
+    .maybeSingle();
+
+  if (caseRow.error) {
+    return { status: "error" };
+  }
+  if (!caseRow.data) {
+    return { status: "not-found" };
+  }
+
+  const patientId = textField(caseRow.data, "patient_id");
+  const caseId = textField(caseRow.data, "id");
+  if (!patientId || !caseId) {
+    return { status: "error" };
+  }
+
+  const [patient, decisions, utilization] = await Promise.all([
+    supabase
+      .from("patients")
+      .select(PA_PATIENT_COLUMNS)
+      .eq("organization_id", access.organizationId)
+      .eq("id", patientId)
+      .maybeSingle(),
+    supabase
+      .from("pa_decisions")
+      .select(PA_DECISION_COLUMNS)
+      .eq("organization_id", access.organizationId)
+      .eq("prior_authorization_case_id", caseId)
+      .is("superseded_at", null),
+    supabase
+      .from("pa_utilization")
+      .select(PA_UTILIZATION_COLUMNS)
+      .eq("organization_id", access.organizationId)
+      .eq("prior_authorization_case_id", caseId),
+  ]);
+
+  if (patient.error || decisions.error || utilization.error) {
+    return { status: "error" };
+  }
+
+  const interpreted = interpretPaQueue({
+    organizationId: access.organizationId,
+    cases: [caseRow.data],
+    patients: patient.data ? [patient.data] : [],
+    decisions: decisions.data ?? [],
+    utilization: utilization.data ?? [],
+    truncated: false,
+  });
+  if (!interpreted.ok || interpreted.cases.length !== 1) {
+    return { status: "error" };
+  }
+
+  return { status: "ok", authorization: interpreted.cases[0] };
+}
+
+function textField(value: unknown, key: string) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return "";
+  }
+  const field = (value as Record<string, unknown>)[key];
+  return typeof field === "string" ? field : "";
+}
+
+function uniqueIds(rows: unknown[], key: string) {
+  const ids = new Set<string>();
+  for (const row of rows) {
+    if (!row || typeof row !== "object" || Array.isArray(row)) {
+      continue;
+    }
+    const value = (row as Record<string, unknown>)[key];
+    if (typeof value === "string" && value.length > 0) {
+      ids.add(value);
+    }
+  }
+  return [...ids];
+}
