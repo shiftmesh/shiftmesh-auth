@@ -7,6 +7,9 @@ name: Phase 3B checks
       - 'supabase/migrations/**'
       - 'package.json'
       - 'package-lock.json'
+      - 'scripts/**'
+      - 'tests/e2e/**'
+      - 'playwright.config.ts'
       - '.github/workflows/phase-3b-checks.yml'
   workflow_dispatch:
 
@@ -29,3 +32,30 @@ jobs:
       - run: npm run typecheck
       - run: npm run lint
       - run: npm run build
+
+  # Disposable database only. This job has no Supabase access token and no
+  # hosted project ref. supabase start applies every migration except
+  # 20261103220000. The script then creates the NOLOGIN roles and applies that
+  # file. npm run test:local-db fails if 127.0.0.1:54322 or
+  # supabase_db_workspace is missing.
+  local-database:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.120.0
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: sh scripts/ci-local-database.sh
+      - run: npm run test:local-db
+      - run: npm run test:e2e
+        env:
+          PLAYWRIGHT_CHANNEL: chromium
+      - if: always()
+        run: supabase stop --no-backup || true

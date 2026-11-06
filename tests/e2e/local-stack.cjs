@@ -1,4 +1,5 @@
 const { execFileSync } = require("node:child_process");
+const { readFileSync } = require("node:fs");
 const {
   E2E_EMAIL,
   E2E_ORG_NAME,
@@ -61,6 +62,14 @@ function cleanupLocalFixture() {
       select id into v_user from auth.users where email = '${E2E_EMAIL}';
       select id into v_org from public.organizations where name = '${E2E_ORG_NAME}';
       if v_org is not null then
+        if to_regclass('public.eligibility_automation_evidence') is not null then
+          alter table public.eligibility_automation_evidence disable trigger eligibility_automation_evidence_append_only;
+          alter table public.eligibility_automation_attempts disable trigger eligibility_automation_attempts_append_only;
+          delete from public.eligibility_automation_evidence where organization_id = v_org;
+          delete from public.eligibility_automation_attempts where organization_id = v_org;
+          alter table public.eligibility_automation_attempts enable trigger eligibility_automation_attempts_append_only;
+          alter table public.eligibility_automation_evidence enable trigger eligibility_automation_evidence_append_only;
+        end if;
         delete from public.audit_events where organization_id = v_org;
         delete from public.vob_checklist_items where organization_id = v_org;
         delete from public.vob_verification_evidence where organization_id = v_org;
@@ -170,8 +179,132 @@ function readLocalCaseState() {
   return { code, queue, eligibility, effective, source, wording, reference, coverage, cases, checklist, audits, drafts, completes };
 }
 
+function ensureWorkerMigration() {
+  const present = psql(
+    "select (to_regprocedure('public.apply_automated_eligibility(uuid,uuid,text,text,text,timestamptz,text,public.eligibility_status,date,date,text,text,text,text)') is not null)::text",
+  );
+  if (present === "true") {
+    return;
+  }
+  psql(`
+    do $$
+    begin
+      if not exists (select 1 from pg_roles where rolname = 'eligibility_worker_definer') then
+        create role eligibility_worker_definer nologin nobypassrls noinherit;
+      end if;
+      if not exists (select 1 from pg_roles where rolname = 'eligibility_worker') then
+        create role eligibility_worker nologin nobypassrls noinherit;
+      end if;
+    end $$;
+    grant eligibility_worker_definer to postgres;
+  `);
+  psqlFile("supabase/migrations/20261103220000_automated_eligibility_worker.sql");
+}
+
+function dropExceptionView() {
+  psql(`
+    drop view if exists public.eligibility_automation_exceptions;
+    notify pgrst, 'reload schema';
+  `);
+}
+
+function restoreExceptionView() {
+  const present = psql(
+    "select (to_regclass('public.eligibility_automation_exceptions') is not null)::text",
+  );
+  if (present === "true") {
+    return;
+  }
+  const sql = readFileSync(
+    "supabase/migrations/20261103220000_automated_eligibility_worker.sql",
+    "utf8",
+  );
+  const start = sql.indexOf("create view public.eligibility_automation_exceptions");
+  const end = sql.indexOf(";", start);
+  if (start < 0 || end < 0) {
+    throw new Error("Worker migration is missing the exception view");
+  }
+  psql(sql.slice(start, end + 1));
+}
+
+function insertFictionalHumanReview() {
+  psql(`
+    insert into public.vob_cases (
+      organization_id, vob_code, patient_id, coverage_id, queue_status,
+      current_stage, priority, eligibility_status
+    )
+    select o.id, 'VOB-9801', p.id, c.id, 'in_progress', 1, 'normal', 'pending'
+    from public.organizations o
+    join public.patients p on p.organization_id = o.id and p.patient_code = '${E2E_PATIENT_CODE}'
+    join public.insurance_coverages c on c.organization_id = o.id and c.patient_id = p.id and c.coverage_rank = 1
+    where o.name = '${E2E_ORG_NAME}'
+      and not exists (
+        select 1 from public.vob_cases existing
+        where existing.organization_id = o.id and existing.vob_code = 'VOB-9801'
+      );
+    insert into public.vob_checklist_items (
+      organization_id, vob_case_id, item_code, label, status, sort_order
+    )
+    select v.organization_id, v.id, 'eligibility', 'Verify eligibility', 'missing', 1
+    from public.vob_cases v
+    join public.organizations o on o.id = v.organization_id
+    where o.name = '${E2E_ORG_NAME}' and v.vob_code = 'VOB-9801'
+      and not exists (
+        select 1 from public.vob_checklist_items item
+        where item.vob_case_id = v.id and item.item_code = 'eligibility'
+      );
+    insert into public.eligibility_automation_attempts (
+      organization_id, vob_case_id, idempotency_key, transaction_id, adapter,
+      outcome, reason, fingerprint, received_at
+    )
+    select v.organization_id, v.id, 'txn-e2e-review', 'txn-e2e-review', 'simulated-payer',
+      'human_review', 'Payer benefit status was pending', 'e2e-review', timestamptz '2026-11-03 18:00:00+00'
+    from public.vob_cases v
+    join public.organizations o on o.id = v.organization_id
+    where o.name = '${E2E_ORG_NAME}' and v.vob_code = 'VOB-9801'
+      and not exists (
+        select 1 from public.eligibility_automation_attempts attempt
+        where attempt.organization_id = v.organization_id and attempt.idempotency_key = 'txn-e2e-review'
+      );
+  `);
+}
+
+function removeFictionalHumanReview() {
+  psql(`
+    do $$
+    declare
+      v_org uuid;
+    begin
+      select id into v_org from public.organizations where name = '${E2E_ORG_NAME}';
+      if v_org is null or to_regclass('public.eligibility_automation_attempts') is null then
+        return;
+      end if;
+      alter table public.eligibility_automation_evidence disable trigger eligibility_automation_evidence_append_only;
+      alter table public.eligibility_automation_attempts disable trigger eligibility_automation_attempts_append_only;
+      delete from public.eligibility_automation_evidence where organization_id = v_org and vob_case_id in (
+        select id from public.vob_cases where organization_id = v_org and vob_code = 'VOB-9801'
+      );
+      delete from public.eligibility_automation_attempts where organization_id = v_org and idempotency_key = 'txn-e2e-review';
+      alter table public.eligibility_automation_attempts enable trigger eligibility_automation_attempts_append_only;
+      alter table public.eligibility_automation_evidence enable trigger eligibility_automation_evidence_append_only;
+      delete from public.vob_checklist_items where vob_case_id in (
+        select id from public.vob_cases where organization_id = v_org and vob_code = 'VOB-9801'
+      );
+      delete from public.audit_events where organization_id = v_org and entity_id in (
+        select id from public.vob_cases where organization_id = v_org and vob_code = 'VOB-9801'
+      );
+      delete from public.vob_cases where organization_id = v_org and vob_code = 'VOB-9801';
+    end $$;
+  `);
+}
+
 module.exports = {
   cleanupLocalFixture,
+  dropExceptionView,
+  ensureWorkerMigration,
+  insertFictionalHumanReview,
   readLocalCaseState,
+  removeFictionalHumanReview,
+  restoreExceptionView,
   seedLocalFixture,
 };
