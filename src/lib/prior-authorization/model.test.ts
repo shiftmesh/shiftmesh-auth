@@ -255,4 +255,39 @@ describe("prior authorization read model", () => {
     assert.equal(priorAuthorizationCounts(result.cases).denials, 1);
     assert.equal(priorAuthorizationCounts(result.cases).withoutCurrentDecision, 0);
   });
+
+  it("keeps a service date separate from the operational due date", () => {
+    const result = interpretPaQueue({
+      organizationId: ORG,
+      cases: [
+        authorizationCase({
+          due_on: "2026-12-01",
+          service_on: null,
+          procedure_code: "90867",
+        }),
+      ],
+      patients: [patient()],
+      decisions: [],
+      utilization: [],
+      truncated: false,
+    });
+    assert.equal(result.ok, true);
+    if (!result.ok) return;
+    assert.equal(result.cases[0]?.dueOn, "2026-12-01");
+    assert.equal(result.cases[0]?.serviceOn, null);
+    assert.equal(result.cases[0]?.procedureCode, "90867");
+    assert.equal(result.cases[0]?.eligibility.state, "unavailable");
+  });
+
+  it("rejects a procedure code that does not match the stored format", () => {
+    const result = interpretPaQueue({
+      organizationId: ORG,
+      cases: [authorizationCase({ procedure_code: "tms" })],
+      patients: [patient()],
+      decisions: [],
+      utilization: [],
+      truncated: false,
+    });
+    assert.equal(result.ok, false);
+  });
 });

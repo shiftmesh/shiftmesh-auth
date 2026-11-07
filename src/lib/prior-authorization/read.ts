@@ -9,6 +9,7 @@ import {
   PA_UTILIZATION_COLUMNS,
   canonicalPaCode,
   interpretPaQueue,
+  UNAVAILABLE_ELIGIBILITY,
   type PaCaseReadResult,
   type PaQueueCase,
   type PaQueueReadResult,
@@ -254,33 +255,64 @@ async function attachCoverageFacts(
     .eq("organization_id", organizationId)
     .in("id", coverageIds);
   if (coverages.error || !Array.isArray(coverages.data)) {
-    return cases;
+    return cases.map((item) => ({ ...item, eligibility: UNAVAILABLE_ELIGIBILITY }));
   }
-  const byId = new Map<string, { payerName: string | null; planType: string | null }>();
+  const byId = new Map<
+    string,
+    { payerName: string | null; planType: string | null; eligibility: PaQueueCase["eligibility"] }
+  >();
   for (const row of coverages.data) {
-    if (!row || typeof row !== "object" || Array.isArray(row)) {
+    const coverage = mapCoverageFact(row, organizationId);
+    if (!coverage) {
       continue;
     }
-    const record = row as Record<string, unknown>;
-    if (record.organization_id !== organizationId || typeof record.id !== "string") {
-      continue;
-    }
-    byId.set(record.id, {
-      payerName: typeof record.payer_name === "string" ? record.payer_name : null,
-      planType: typeof record.plan_type === "string" ? record.plan_type : null,
-    });
+    byId.set(coverage.id, coverage);
   }
   return cases.map((item) => {
     const coverage = item.coverageId ? byId.get(item.coverageId) : undefined;
     if (!coverage) {
-      return item;
+      return { ...item, eligibility: UNAVAILABLE_ELIGIBILITY };
     }
     return {
       ...item,
       payerName: item.payerName ?? coverage.payerName,
       planType: coverage.planType,
+      eligibility: coverage.eligibility,
     };
   });
+}
+
+function mapCoverageFact(value: unknown, organizationId: string) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return null;
+  }
+  const record = value as Record<string, unknown>;
+  if (record.organization_id !== organizationId || typeof record.id !== "string") {
+    return null;
+  }
+  const eligibility = coverageEligibility(record.eligibility_status, record.id);
+  if (!eligibility) {
+    return null;
+  }
+  return {
+    id: record.id,
+    payerName: typeof record.payer_name === "string" ? record.payer_name : null,
+    planType: typeof record.plan_type === "string" ? record.plan_type : null,
+    eligibility,
+  };
+}
+
+function coverageEligibility(
+  status: unknown,
+  coverageReference: string,
+): PaQueueCase["eligibility"] | null {
+  if (status === "active" || status === "inactive") {
+    return { state: "verified", status, coverageReference };
+  }
+  if (status === "pending" || status === "unable_to_verify") {
+    return { state: "unverified", status, coverageReference };
+  }
+  return null;
 }
 
 function textField(value: unknown, key: string) {

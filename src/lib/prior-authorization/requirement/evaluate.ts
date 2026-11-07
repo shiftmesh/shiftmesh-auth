@@ -101,6 +101,7 @@ export function proposeRequirement(input: {
       answer: "unknown",
       exception: "incomplete",
       reason: `Documented prerequisites are not recorded: ${missingPrerequisites.join(", ")}.`,
+      unmetPrerequisites: missingPrerequisites,
       ruleId: chosen.id,
       ruleVersion: chosen.version,
       evidenceReferences: [chosen.evidenceReference],
@@ -125,14 +126,16 @@ export function inquiryFromStoredCase(authorization: {
   serviceName: string;
   payerName: string | null;
   planType: string | null;
+  procedureCode?: string | null;
+  serviceOn?: string | null;
 }): RequirementInquiry {
   return {
     organizationId: authorization.organizationId,
     payerName: authorization.payerName,
     planType: authorization.planType,
     serviceName: authorization.serviceName,
-    procedureCode: null,
-    serviceDate: null,
+    procedureCode: authorization.procedureCode ?? null,
+    serviceDate: authorization.serviceOn ?? null,
     prerequisites: [],
   };
 }
@@ -149,10 +152,11 @@ function proposal(
     | "organizationId"
     | "evaluatedAt"
     | "adapterId"
+    | "unmetPrerequisites"
     | "authorizesBilling"
     | "recordsApproval"
     | "recordsSubmission"
-  >,
+  > & { unmetPrerequisites?: readonly string[] },
 ): RequirementProposal {
   return {
     organizationId: input.boundOrganizationId,
@@ -160,6 +164,7 @@ function proposal(
     adapterId,
     ...CLOSED,
     ...fields,
+    unmetPrerequisites: fields.unmetPrerequisites ?? [],
   };
 }
 
