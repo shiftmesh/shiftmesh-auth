@@ -154,6 +154,9 @@ export function readinessForStoredCases(
     caseCode: string;
     organizationId: string;
     serviceName: string;
+    procedureCode?: string | null;
+    serviceDate?: string | null;
+    serviceOn?: string | null;
     documentItems: readonly DocumentIndicator[] | null;
   }[],
   evaluatedAt: string,
@@ -175,8 +178,8 @@ export function readinessForStoredCases(
         inquiry: {
           organizationId: item.organizationId,
           serviceName: item.serviceName,
-          procedureCode: null,
-          serviceDate: null,
+          procedureCode: item.procedureCode ?? null,
+          serviceDate: item.serviceDate ?? item.serviceOn ?? null,
           documents: item.documentItems ?? [],
         },
       }),

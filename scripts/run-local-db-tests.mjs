@@ -20,6 +20,7 @@ const child = spawnSync(
     "src/lib/vob/eligibility.rpc.integration.test.mjs",
     "src/lib/prior-authorization/read.integration.test.mjs",
     "src/lib/prior-authorization/documentation/read.integration.test.mjs",
+    "src/lib/prior-authorization/packet/read.integration.test.mjs",
   ],
   {
     stdio: "inherit",

@@ -12,6 +12,7 @@ import {
   proposeDocumentation,
   unavailableDocumentation,
 } from "@/lib/prior-authorization/documentation/evaluate";
+import { prepareStoredPacket } from "@/lib/prior-authorization/packet/prepare";
 import { inquiryFromStoredCase, proposeRequirement } from "@/lib/prior-authorization/requirement/evaluate";
 import { requirementAnswerLabel } from "@/components/pa/pa-requirement-exceptions";
 
@@ -26,11 +27,12 @@ export function PaCaseRecord({ authorization }: { authorization: PaQueueCase }) 
           inquiry: {
             organizationId: authorization.organizationId,
             serviceName: authorization.serviceName,
-            procedureCode: null,
-            serviceDate: null,
+            procedureCode: authorization.procedureCode,
+            serviceDate: authorization.serviceOn,
             documents: authorization.documentItems,
           },
         });
+  const packet = prepareStoredPacket(authorization, evaluatedAt);
   const proposal = proposeRequirement({
     boundOrganizationId: authorization.organizationId,
     evaluatedAt: new Date().toISOString(),
@@ -40,6 +42,8 @@ export function PaCaseRecord({ authorization }: { authorization: PaQueueCase }) 
     ["Patient", `${authorization.patientName} (${authorization.patientCode})`],
     ["Program", authorization.program],
     ["Service", authorization.serviceName],
+    ["Procedure code", authorization.procedureCode ?? "Not recorded"],
+    ["Service date", recordedDateLabel(authorization.serviceOn)],
     ["Stage", `${authorization.stage}. ${authorization.stageLabel}`],
     ["Stored requirement", requirementLabel(authorization.requirement)],
     ["Proposed requirement", requirementAnswerLabel(proposal.answer)],
@@ -80,8 +84,14 @@ export function PaCaseRecord({ authorization }: { authorization: PaQueueCase }) 
       <p className="mt-6 max-w-2xl text-sm leading-6 text-slate-600">
         {proposal.reason} Rule {proposal.ruleId ?? "not recorded"}, version{" "}
         {proposal.ruleVersion ?? "not recorded"}. Documentation readiness is{" "}
-        {documentation.readiness}. {documentation.reason} Neither result submits the case,
-        records approval, or authorizes billing.
+        {documentation.readiness}. {documentation.reason} Packet disposition is{" "}
+        {packet.disposition.replaceAll("_", " ")}. {packet.reason}{" "}
+        {packet.missingItemCodes.length > 0
+          ? `Awaiting clinical review: ${packet.missingItemCodes.join(", ")}. `
+          : ""}
+        Evidence references:{" "}
+        {packet.evidenceReferences.length > 0 ? packet.evidenceReferences.join(", ") : "not recorded"}.
+        The draft is not sent to a payer, does not record approval, and does not authorize billing.
       </p>
     </section>
   );

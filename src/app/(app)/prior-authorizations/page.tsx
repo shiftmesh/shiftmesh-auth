@@ -5,9 +5,11 @@ import { PatientStatusPanel } from "@/components/patients/patient-status-panel";
 import { MetricCard } from "@/components/dashboard/metric-card";
 import { OrganizationRecordNotice } from "@/components/layout/organization-record-notice";
 import { PaDocumentationExceptions } from "@/components/pa/pa-documentation-exceptions";
+import { PaPacketExceptions } from "@/components/pa/pa-packet-exceptions";
 import { PaRequirementExceptions } from "@/components/pa/pa-requirement-exceptions";
 import { filterPaQueue, priorAuthorizationCounts, type PaQueueCase } from "@/lib/prior-authorization/model";
 import { readinessForStoredCases } from "@/lib/prior-authorization/documentation/evaluate";
+import { prepareStoredPackets } from "@/lib/prior-authorization/packet/prepare";
 import { inquiryFromStoredCase, proposeRequirement } from "@/lib/prior-authorization/requirement/evaluate";
 import { listOrganizationPriorAuthorizations } from "@/lib/prior-authorization/read";
 
@@ -28,8 +30,10 @@ export default async function PriorAuthorizationsPage({
   const rows = result.status === "ok" ? filterPaQueue(result.cases, q) : [];
   const summary = result.status === "ok" ? summarize(result.cases) : null;
   const proposals = result.status === "ok" ? requirementProposals(result.cases) : [];
+  const evaluatedAt = new Date().toISOString();
   const documentation =
-    result.status === "ok" ? readinessForStoredCases(result.cases, new Date().toISOString()) : null;
+    result.status === "ok" ? readinessForStoredCases(result.cases, evaluatedAt) : null;
+  const packets = result.status === "ok" ? prepareStoredPackets(result.cases, evaluatedAt) : null;
 
   return (
     <div className="mx-auto flex max-w-[90rem] flex-col gap-8">
@@ -70,6 +74,13 @@ export default async function PriorAuthorizationsPage({
           {documentation?.status === "ready" ? (
             <PaDocumentationExceptions items={documentation.items} />
           ) : null}
+          {packets?.status === "unavailable" ? (
+            <PatientStatusPanel title="Packet facts could not be loaded">
+              No submission-ready draft was prepared. This is not an empty checklist and it is
+              not a complete packet.
+            </PatientStatusPanel>
+          ) : null}
+          {packets?.status === "ready" ? <PaPacketExceptions drafts={packets.drafts} /> : null}
           <PaLiveQueue rows={rows} organizationEmpty={result.cases.length === 0} />
         </>
       ) : null}

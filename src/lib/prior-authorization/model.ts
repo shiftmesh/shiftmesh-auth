@@ -1,11 +1,17 @@
 import { NOT_RECORDED, formatCoverageDate, isCalendarDate } from "@/lib/patients/coverage";
+import type { PacketEligibility } from "@/lib/prior-authorization/packet/types";
 
 export const PA_LIST_LIMIT = 1000;
 
 export const PA_CASE_COLUMNS =
-  "id, organization_id, case_code, patient_id, coverage_id, payer_name, service_name, queue_status, current_stage, pa_requirement, due_on, submitted, submitted_at, priority, updated_at";
+  "id, organization_id, case_code, patient_id, coverage_id, payer_name, service_name, procedure_code, service_on, queue_status, current_stage, pa_requirement, due_on, submitted, submitted_at, priority, updated_at";
 
-export const PA_COVERAGE_FACT_COLUMNS = "id, organization_id, payer_name, plan_type";
+export const PA_COVERAGE_FACT_COLUMNS =
+  "id, organization_id, payer_name, plan_type, eligibility_status";
+
+const PROCEDURE_CODE = /^[A-Z0-9]{4,5}$/;
+
+export const UNAVAILABLE_ELIGIBILITY = { state: "unavailable" } as const satisfies PacketEligibility;
 
 export const PA_PATIENT_COLUMNS =
   "id, organization_id, patient_code, display_name, program";
@@ -82,6 +88,9 @@ export type PaQueueCase = {
   patientName: string;
   program: string;
   serviceName: string;
+  procedureCode: string | null;
+  serviceOn: string | null;
+  eligibility: PacketEligibility;
   stage: PaStage;
   stageLabel: string;
   requirement: PaRequirement;
@@ -308,8 +317,10 @@ function mapCase(value: unknown, organizationId: string) {
     return null;
   }
   const dueOn = optionalDate(row.due_on);
+  const serviceOn = row.service_on === undefined ? null : optionalDate(row.service_on);
+  const procedureCode = optionalProcedureCode(row.procedure_code);
   const submittedAt = optionalDate(datePrefix(row.submitted_at));
-  if (dueOn === undefined || submittedAt === undefined) {
+  if (dueOn === undefined || serviceOn === undefined || procedureCode === undefined || submittedAt === undefined) {
     return null;
   }
   return {
@@ -321,6 +332,9 @@ function mapCase(value: unknown, organizationId: string) {
     payerName: textOrNull(row.payer_name),
     planType: null,
     serviceName: row.service_name,
+    procedureCode,
+    serviceOn,
+    eligibility: UNAVAILABLE_ELIGIBILITY,
     stage: row.current_stage,
     stageLabel: PA_STAGE_LABELS[row.current_stage],
     requirement: row.pa_requirement,
@@ -394,6 +408,16 @@ function record(value: unknown) {
     return null;
   }
   return value as Record<string, unknown>;
+}
+
+function optionalProcedureCode(value: unknown) {
+  if (value === null || value === undefined) {
+    return null;
+  }
+  if (typeof value !== "string" || !PROCEDURE_CODE.test(value)) {
+    return undefined;
+  }
+  return value;
 }
 
 function optionalDate(value: unknown) {

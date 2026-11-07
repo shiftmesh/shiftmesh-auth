@@ -53,6 +53,7 @@ export type RequirementProposal = {
   ruleId: string | null;
   ruleVersion: string | null;
   evidenceReferences: readonly string[];
+  unmetPrerequisites: readonly string[];
   evaluatedAt: string;
   adapterId: string;
   authorizesBilling: false;
