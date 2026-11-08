@@ -4,6 +4,7 @@ import type { DocumentIndicator } from "@/lib/prior-authorization/documentation/
 import { canonicalPaCode, READ_ATTEMPT_LIMIT, type FactRead } from "@/lib/prior-authorization/model";
 import { prepareStoredPacket } from "@/lib/prior-authorization/packet/prepare";
 import type { PacketEligibility } from "@/lib/prior-authorization/packet/types";
+import { monitorAuthorization } from "@/lib/prior-authorization/monitoring/monitor";
 import { inquiryFromStoredCase, proposeRequirement } from "@/lib/prior-authorization/requirement/evaluate";
 import { PAYER_ATTEMPT_LIMIT } from "@/lib/vob/automation/retry";
 
@@ -23,6 +24,9 @@ export const EXCEPTION_TYPES = [
   "outdated_rule",
   "unknown_rule",
   "eligibility",
+  "expiration",
+  "utilization",
+  "authorization_conflict",
 ] as const;
 
 export type ExceptionType = (typeof EXCEPTION_TYPES)[number];
@@ -55,6 +59,10 @@ export const NEXT_ACTIONS = [
   "confirm_current_rule",
   "review_unknown_requirement",
   "review_eligibility",
+  "prepare_reauthorization",
+  "review_reauthorization",
+  "record_expiration",
+  "record_utilization",
 ] as const;
 
 export type NextAction = (typeof NEXT_ACTIONS)[number];
@@ -111,6 +119,14 @@ export type PaExceptionCase = {
   eligibility: PacketEligibility;
   documentRead: FactRead;
   eligibilityRead: FactRead;
+  queueStatus: string;
+  decision: {
+    kind: "none" | "approved" | "partial_approval" | "denied";
+    effectiveOn: string | null;
+    expirationOn: string | null;
+    approvedUnits: number;
+  } | null;
+  usedUnits: number | null;
 };
 
 export type VobSubject = {
@@ -408,18 +424,50 @@ function paItems(organizationId: string, evaluatedAt: string, item: PaExceptionC
     drafts.push(eligibilityDraft("Eligibility is not verified."));
   }
 
-  return drafts.map((draft) =>
-    workItem({
-      organizationId,
-      evaluatedAt,
-      subject: "prior_authorization",
-      subjectId: item.id,
-      subjectCode: item.caseCode,
-      href: canonicalPaCode(item.caseCode) ? `/prior-authorizations/${item.caseCode}` : null,
-      dueOn: item.dueOn,
-      draft,
-    }),
-  );
+  const monitored = monitorAuthorization({
+    boundOrganizationId: organizationId,
+    evaluatedAt,
+    authorization: item,
+  });
+  const href = canonicalPaCode(item.caseCode) ? `/prior-authorizations/${item.caseCode}` : null;
+  return [
+    ...drafts.map((draft) =>
+      workItem({
+        organizationId,
+        evaluatedAt,
+        subject: "prior_authorization",
+        subjectId: item.id,
+        subjectCode: item.caseCode,
+        href,
+        dueOn: item.dueOn,
+        draft,
+      }),
+    ),
+    ...monitored.exceptions.map((issue) =>
+      workItem({
+        organizationId,
+        evaluatedAt,
+        subject: "prior_authorization",
+        subjectId: item.id,
+        subjectCode: item.caseCode,
+        href,
+        dueOn: issue.deadline,
+        draft: {
+          issueKey: issue.issueKey,
+          type: issue.type,
+          recovery: "staff",
+          nextAction: issue.nextAction,
+          attempts: 0,
+          attemptLimit: 0,
+          sources: ["case"],
+          ruleId: issue.ruleId,
+          ruleVersion: issue.ruleVersion,
+          evidenceReferences: [...issue.evidenceReferences],
+          explanation: issue.explanation,
+        },
+      }),
+    ),
+  ];
 }
 
 function eligibilityItem(

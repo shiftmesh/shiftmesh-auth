@@ -12,6 +12,8 @@ import {
   proposeDocumentation,
   unavailableDocumentation,
 } from "@/lib/prior-authorization/documentation/evaluate";
+import { monitorAuthorization } from "@/lib/prior-authorization/monitoring/monitor";
+import { describeAuthorizationUse } from "@/lib/prior-authorization/monitoring/presentation";
 import { prepareStoredPacket } from "@/lib/prior-authorization/packet/prepare";
 import { inquiryFromStoredCase, proposeRequirement } from "@/lib/prior-authorization/requirement/evaluate";
 import { requirementAnswerLabel } from "@/components/pa/pa-requirement-exceptions";
@@ -33,6 +35,12 @@ export function PaCaseRecord({ authorization }: { authorization: PaQueueCase }) 
           },
         });
   const packet = prepareStoredPacket(authorization, evaluatedAt);
+  const monitored = monitorAuthorization({
+    boundOrganizationId: authorization.organizationId,
+    evaluatedAt,
+    authorization,
+  });
+  const authorizationUse = describeAuthorizationUse(monitored, packet.disposition);
   const proposal = proposeRequirement({
     boundOrganizationId: authorization.organizationId,
     evaluatedAt: new Date().toISOString(),
@@ -47,7 +55,7 @@ export function PaCaseRecord({ authorization }: { authorization: PaQueueCase }) 
     ["Stage", `${authorization.stage}. ${authorization.stageLabel}`],
     ["Stored requirement", requirementLabel(authorization.requirement)],
     ["Proposed requirement", requirementAnswerLabel(proposal.answer)],
-    ["Authorization status", queueStatusLabel(authorization.queueStatus)],
+    ["Queue status", queueStatusLabel(authorization.queueStatus)],
     ["Decision", decisionLabel(authorization.decision)],
     ["Due", recordedDateLabel(authorization.dueOn)],
     ["Submitted", recordedDateLabel(authorization.submittedAt)],
@@ -56,6 +64,8 @@ export function PaCaseRecord({ authorization }: { authorization: PaQueueCase }) 
     ["Expires", recordedDateLabel(authorization.decision?.expirationOn ?? null)],
     ["Approved units", approvedUnitsLabel(authorization.decision)],
     ["Used units", unitsLabel(authorization.usedUnits)],
+    ["Remaining units", monitored.remainingUnits === null ? "Unknown" : String(monitored.remainingUnits)],
+    ["Authorization status", authorizationUse.authorizationLabel],
   ];
 
   return (
@@ -84,14 +94,15 @@ export function PaCaseRecord({ authorization }: { authorization: PaQueueCase }) 
       <p className="mt-6 max-w-2xl text-sm leading-6 text-slate-600">
         {proposal.reason} Rule {proposal.ruleId ?? "not recorded"}, version{" "}
         {proposal.ruleVersion ?? "not recorded"}. Documentation readiness is{" "}
-        {documentation.readiness}. {documentation.reason} Packet disposition is{" "}
-        {packet.disposition.replaceAll("_", " ")}. {packet.reason}{" "}
+        {documentation.readiness}. {documentation.reason} {authorizationUse.packetLabel}.{" "}
+        {packet.reason}{" "}
         {packet.missingItemCodes.length > 0
           ? `Awaiting clinical review: ${packet.missingItemCodes.join(", ")}. `
           : ""}
-        Evidence references:{" "}
-        {packet.evidenceReferences.length > 0 ? packet.evidenceReferences.join(", ") : "not recorded"}.
-        The draft is not sent to a payer, does not record approval, and does not authorize billing.
+        {authorizationUse.notice} Remaining units are{" "}
+        {monitored.remainingUnits === null ? "unknown" : monitored.remainingUnits}. Reauthorization
+        readiness is {monitored.reauthorization}. This does not submit a reauthorization, extend an
+        approval, or change utilization.
       </p>
     </section>
   );

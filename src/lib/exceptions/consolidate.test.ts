@@ -38,6 +38,9 @@ function authorization(overrides: Partial<PaExceptionCase> = {}): PaExceptionCas
     eligibility: { state: "verified", status: "active", coverageReference: "coverage-1" },
     documentRead: LOADED,
     eligibilityRead: LOADED,
+    queueStatus: "documentation_required",
+    decision: null,
+    usedUnits: null,
     ...overrides,
   };
 }

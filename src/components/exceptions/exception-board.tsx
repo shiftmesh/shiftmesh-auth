@@ -15,6 +15,10 @@ const ACTION_LABEL: Record<NextAction, string> = {
   confirm_current_rule: "Confirm the current rule",
   review_unknown_requirement: "Review the unknown requirement",
   review_eligibility: "Review eligibility",
+  prepare_reauthorization: "Prepared reauthorization draft",
+  review_reauthorization: "Review reauthorization",
+  record_expiration: "Record the expiration date",
+  record_utilization: "Record utilization",
 };
 
 export function ExceptionBoardView({
