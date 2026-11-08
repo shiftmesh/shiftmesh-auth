@@ -95,6 +95,9 @@ export async function loadExceptionBoard(evaluatedAt: string): Promise<Exception
           eligibility: item.eligibility,
           documentRead: item.documentRead,
           eligibilityRead: item.eligibilityRead,
+          queueStatus: item.queueStatus,
+          decision: item.decision,
+          usedUnits: item.usedUnits,
         }))
       : null;
 
