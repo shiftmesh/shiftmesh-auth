@@ -47,7 +47,11 @@ export async function loadExceptionBoard(evaluatedAt: string): Promise<Exception
 
   const priorAuthorizationRead: FactRead =
     priorAuthorizations.status === "error"
-      ? { attempts: 3, unavailable: true, transient: true }
+      ? {
+          attempts: priorAuthorizations.attempts ?? 1,
+          unavailable: true,
+          transient: priorAuthorizations.transient === true,
+        }
       : { attempts: 1, unavailable: false, transient: false };
   const eligibilityRead: FactRead =
     reviews.status === "error"

@@ -23,4 +23,6 @@ test("exception management does not submit, approve, or copy a narrative", () =>
   assert.doesNotMatch(source, /\.update\(/);
   assert.doesNotMatch(source, /member_id/);
   assert.doesNotMatch(source, /medical necessity|provider signature|diagnosis narrative/i);
+  const retry = readFileSync("src/lib/read-retry.ts", "utf8");
+  assert.doesNotMatch(retry, /\.insert\(|\.update\(|apply_automated_eligibility|\.message/);
 });

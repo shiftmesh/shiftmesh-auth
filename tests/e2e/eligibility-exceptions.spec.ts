@@ -24,7 +24,8 @@ test.describe.serial("eligibility exception queue", () => {
     await page.goto("/action-queue");
     const alert = page.getByRole("alert", { name: "Eligibility exceptions unavailable" });
     await expect(alert.getByRole("heading", { name: "Eligibility exceptions could not be loaded" })).toBeVisible();
-    await expect(alert).toContainText("temporarily unavailable");
+    await expect(alert).toContainText("not an empty queue");
+    await expect(alert).not.toContainText("retries are exhausted");
     const html = await page.content();
     expect(html.includes("PGRST")).toBeFalsy();
     expect(html.includes("42703")).toBeFalsy();

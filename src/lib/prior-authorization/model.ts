@@ -115,7 +115,7 @@ export type PaQueueCase = {
 export type PaQueueReadResult =
   | { status: "ok"; cases: PaQueueCase[]; truncated: boolean }
   | { status: "restricted" }
-  | { status: "error" }
+  | { status: "error"; attempts?: number; transient?: boolean }
   | { status: "unauthenticated" }
   | { status: "no-membership" };
 

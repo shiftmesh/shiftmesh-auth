@@ -486,7 +486,9 @@ function readDraft(key: string, label: string, read: FactRead): Draft {
     evidenceReferences: [],
     explanation: retry
       ? `${label} could not be loaded. An automatic read retry is still available.`
-      : `${label} could not be loaded. Automatic read retries are exhausted. This is not an approval.`,
+      : read.transient
+        ? `${label} could not be loaded. Automatic read retries are exhausted. This is not an approval.`
+        : `${label} could not be loaded. The read failed and was not retried. This is not an empty result and it is not an approval.`,
   };
 }
 

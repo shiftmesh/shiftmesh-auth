@@ -1,8 +1,7 @@
 import { mapEligibilityExceptionRows, type EligibilityExceptionItem } from "@/lib/vob/automation/exceptions";
-import { isCalendarDate } from "@/lib/patients/coverage";
-import { READ_ATTEMPT_LIMIT } from "@/lib/prior-authorization/model";
+import { CURRENT_COVERAGE_COLUMNS, isCalendarDate } from "@/lib/patients/coverage";
+import { readRows } from "@/lib/read-retry";
 import { getOperatorContext } from "@/lib/auth/membership";
-import { CURRENT_COVERAGE_COLUMNS } from "@/lib/patients/coverage";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import {
   VOB_BALANCE_COLUMNS,
@@ -126,14 +125,16 @@ export async function listEligibilityExceptions(): Promise<EligibilityExceptionL
     .filter((id): id is string => id !== null);
   const codes =
     caseIds.length === 0
-      ? { data: [] as unknown[], error: null }
-      : await supabase
-          .from("vob_cases")
-          .select("id, vob_code")
-          .eq("organization_id", access.organizationId)
-          .in("id", caseIds);
+      ? { data: [] as unknown[], error: false, attempts: 0, transient: false, count: 0 }
+      : await readRows(() =>
+          supabase
+            .from("vob_cases")
+            .select("id, vob_code")
+            .eq("organization_id", access.organizationId)
+            .in("id", caseIds),
+        );
   if (codes.error || !Array.isArray(codes.data)) {
-    return { status: "error", attempts: 1, transient: Boolean(codes.error) };
+    return { status: "error", attempts: codes.attempts, transient: codes.transient };
   }
 
   const caseCodes = new Map<string, string>();
@@ -201,25 +202,6 @@ export async function listVobExceptionSubjects(): Promise<VobExceptionSubjectLis
     });
   }
   return { status: "ok", subjects, truncated: count > cases.data.length };
-}
-
-async function readRows(
-  query: () => PromiseLike<{ data: unknown; error: { message?: string } | null; count?: number | null }>,
-) {
-  let attempts = 0;
-  let last: { data: unknown; error: { message?: string } | null; count?: number | null } = {
-    data: null,
-    error: { message: "not run" },
-    count: null,
-  };
-  while (attempts < READ_ATTEMPT_LIMIT) {
-    attempts += 1;
-    last = await query();
-    if (!last.error) {
-      return { ...last, attempts, transient: false };
-    }
-  }
-  return { ...last, attempts, transient: true };
 }
 
 export async function listOrganizationVobQueue(): Promise<VobQueueListResult> {

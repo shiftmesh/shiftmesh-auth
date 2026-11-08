@@ -134,6 +134,21 @@ describe("exception management", () => {
     assert.doesNotMatch(exhausted.staff[0]?.audit.explanation ?? "", /\bapproved\b/i);
   });
 
+  it("stops a permanent read failure without calling it an exhausted retry", () => {
+    const result = board([
+      authorization({
+        documentItems: null,
+        documentRead: { attempts: 1, unavailable: true, transient: false },
+      }),
+    ]);
+    assert.equal(result.retrying.length, 0);
+    assert.equal(result.staff[0]?.recovery, "staff");
+    assert.equal(result.staff[0]?.attempts, 1);
+    assert.match(result.staff[0]?.audit.explanation ?? "", /was not retried/);
+    assert.doesNotMatch(result.staff[0]?.audit.explanation ?? "", /exhausted|still available|medication_list/);
+    assert.equal(result.staff[0]?.recordsApproval, false);
+  });
+
   it("does not turn a failed eligibility read into a missing checklist", () => {
     const result = board([
       authorization({

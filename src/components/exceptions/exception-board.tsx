@@ -73,8 +73,8 @@ export function ExceptionBoardView({
             Eligibility exceptions could not be loaded
           </h2>
           <p className="mt-2 max-w-2xl text-[15px] leading-6 text-slate-600">
-            The exception queue is temporarily unavailable. This view stopped after its read
-            attempts. It did not create an approval.
+            Eligibility exceptions could not be loaded. This is not an empty queue and it did
+            not create an approval.
           </p>
         </section>
       ) : null}
