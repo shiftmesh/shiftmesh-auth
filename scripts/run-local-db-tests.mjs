@@ -22,6 +22,7 @@ const child = spawnSync(
     "src/lib/prior-authorization/documentation/read.integration.test.mjs",
     "src/lib/prior-authorization/packet/read.integration.test.mjs",
     "src/lib/prior-authorization/monitoring/read.integration.test.mjs",
+    "src/lib/payer/idempotency.integration.test.mjs",
   ],
   {
     stdio: "inherit",
