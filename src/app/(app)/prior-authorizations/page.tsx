@@ -60,7 +60,12 @@ export default async function PriorAuthorizationsPage({
               Action queue
             </Link>{" "}
             is the single list of eligibility, requirement, documentation, and packet exceptions.
-            This page does not submit a request or record a decision.
+            This page does not submit a request or record a decision. A fictional payer response
+            can be processed without storing it on{" "}
+            <Link href="/prior-authorizations/simulated-decisions" className="underline underline-offset-4">
+              simulated decisions
+            </Link>
+            .
           </p>
           <PaLiveQueue rows={rows} organizationEmpty={result.cases.length === 0} />
         </>
