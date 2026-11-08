@@ -21,10 +21,11 @@ test.describe.serial("eligibility exception queue", () => {
 
   test("shows an operational error when the exception view is unavailable", async ({ page }) => {
     await signIn(page);
-    await page.goto("/vob");
+    await page.goto("/action-queue");
     const alert = page.getByRole("alert", { name: "Eligibility exceptions unavailable" });
     await expect(alert.getByRole("heading", { name: "Eligibility exceptions could not be loaded" })).toBeVisible();
-    await expect(alert).toContainText("temporarily unavailable");
+    await expect(alert).toContainText("not an empty queue");
+    await expect(alert).not.toContainText("retries are exhausted");
     const html = await page.content();
     expect(html.includes("PGRST")).toBeFalsy();
     expect(html.includes("42703")).toBeFalsy();
@@ -35,10 +36,10 @@ test.describe.serial("eligibility exception queue", () => {
   test("shows an empty exception queue when nothing needs a person", async ({ page }) => {
     restoreExceptionView();
     await signIn(page);
-    await page.goto("/vob");
-    const section = page.getByRole("region", { name: "Eligibility exceptions" });
+    await page.goto("/action-queue");
+    const section = page.getByRole("region", { name: "Actionable exceptions" });
     await expect(section).toBeVisible();
-    await expect(section).toContainText("No eligibility exceptions are waiting.");
+    await expect(section).not.toContainText("VOB-9801");
     await expect(
       page.getByRole("heading", { name: "Eligibility exceptions could not be loaded" }),
     ).toHaveCount(0);
@@ -47,8 +48,8 @@ test.describe.serial("eligibility exception queue", () => {
   test("shows a fictional human-review exception", async ({ page }) => {
     insertFictionalHumanReview();
     await signIn(page);
-    await page.goto("/vob");
-    const section = page.getByRole("region", { name: "Eligibility exceptions" });
+    await page.goto("/action-queue");
+    const section = page.getByRole("region", { name: "Actionable exceptions" });
     await expect(section.getByRole("link", { name: "VOB-9801" })).toBeVisible();
     await expect(section).toContainText("Payer benefit status was pending");
     await section.getByRole("link", { name: "VOB-9801" }).click();

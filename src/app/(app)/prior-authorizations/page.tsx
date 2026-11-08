@@ -1,16 +1,11 @@
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { PaLiveQueue } from "@/components/pa/pa-live-queue";
 import { PaQueueHeader } from "@/components/pa/pa-queue-header";
 import { PatientStatusPanel } from "@/components/patients/patient-status-panel";
 import { MetricCard } from "@/components/dashboard/metric-card";
 import { OrganizationRecordNotice } from "@/components/layout/organization-record-notice";
-import { PaDocumentationExceptions } from "@/components/pa/pa-documentation-exceptions";
-import { PaPacketExceptions } from "@/components/pa/pa-packet-exceptions";
-import { PaRequirementExceptions } from "@/components/pa/pa-requirement-exceptions";
-import { filterPaQueue, priorAuthorizationCounts, type PaQueueCase } from "@/lib/prior-authorization/model";
-import { readinessForStoredCases } from "@/lib/prior-authorization/documentation/evaluate";
-import { prepareStoredPackets } from "@/lib/prior-authorization/packet/prepare";
-import { inquiryFromStoredCase, proposeRequirement } from "@/lib/prior-authorization/requirement/evaluate";
+import { filterPaQueue, priorAuthorizationCounts } from "@/lib/prior-authorization/model";
 import { listOrganizationPriorAuthorizations } from "@/lib/prior-authorization/read";
 
 export const dynamic = "force-dynamic";
@@ -29,11 +24,6 @@ export default async function PriorAuthorizationsPage({
 
   const rows = result.status === "ok" ? filterPaQueue(result.cases, q) : [];
   const summary = result.status === "ok" ? summarize(result.cases) : null;
-  const proposals = result.status === "ok" ? requirementProposals(result.cases) : [];
-  const evaluatedAt = new Date().toISOString();
-  const documentation =
-    result.status === "ok" ? readinessForStoredCases(result.cases, evaluatedAt) : null;
-  const packets = result.status === "ok" ? prepareStoredPackets(result.cases, evaluatedAt) : null;
 
   return (
     <div className="mx-auto flex max-w-[90rem] flex-col gap-8">
@@ -65,39 +55,18 @@ export default async function PriorAuthorizationsPage({
             <MetricCard metric={summary.missingDecision} />
             <MetricCard metric={summary.denials} />
           </section>
-          <PaRequirementExceptions items={proposals} />
-          {documentation?.status === "unavailable" ? (
-            <PatientStatusPanel title="Documentation indicators could not be loaded">
-              Readiness is unknown. This is not an empty checklist and it is not a complete record.
-            </PatientStatusPanel>
-          ) : null}
-          {documentation?.status === "ready" ? (
-            <PaDocumentationExceptions items={documentation.items} />
-          ) : null}
-          {packets?.status === "unavailable" ? (
-            <PatientStatusPanel title="Packet facts could not be loaded">
-              No submission-ready draft was prepared. This is not an empty checklist and it is
-              not a complete packet.
-            </PatientStatusPanel>
-          ) : null}
-          {packets?.status === "ready" ? <PaPacketExceptions drafts={packets.drafts} /> : null}
+          <p className="text-sm text-slate-600">
+            <Link href="/action-queue" className="underline underline-offset-4">
+              Action queue
+            </Link>{" "}
+            is the single list of eligibility, requirement, documentation, and packet exceptions.
+            This page does not submit a request or record a decision.
+          </p>
           <PaLiveQueue rows={rows} organizationEmpty={result.cases.length === 0} />
         </>
       ) : null}
     </div>
   );
-}
-
-function requirementProposals(cases: readonly PaQueueCase[]) {
-  const evaluatedAt = new Date().toISOString();
-  return cases.map((item) => ({
-    caseCode: item.caseCode,
-    proposal: proposeRequirement({
-      boundOrganizationId: item.organizationId,
-      evaluatedAt,
-      inquiry: inquiryFromStoredCase(item),
-    }),
-  }));
 }
 
 function summarize(cases: Parameters<typeof priorAuthorizationCounts>[0]) {

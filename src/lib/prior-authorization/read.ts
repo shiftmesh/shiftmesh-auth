@@ -15,6 +15,7 @@ import {
   type PaQueueReadResult,
 } from "@/lib/prior-authorization/model";
 import { interpretDocumentRows } from "@/lib/prior-authorization/documentation/indicators";
+import { readRows } from "@/lib/read-retry";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 
 /**
@@ -60,46 +61,62 @@ export async function listOrganizationPriorAuthorizations(): Promise<PaQueueRead
     return { status: "error" };
   }
 
-  const cases = await supabase
-    .from("prior_authorization_cases")
-    .select(PA_CASE_COLUMNS, { count: "exact" })
-    .eq("organization_id", access.organizationId)
-    .order("case_code", { ascending: true })
-    .limit(PA_LIST_LIMIT);
+  const cases = await readRows(() =>
+    supabase
+      .from("prior_authorization_cases")
+      .select(PA_CASE_COLUMNS, { count: "exact" })
+      .eq("organization_id", access.organizationId)
+      .order("case_code", { ascending: true })
+      .limit(PA_LIST_LIMIT),
+  );
 
   if (cases.error || !Array.isArray(cases.data) || cases.count === null) {
-    return { status: "error" };
+    return { status: "error", attempts: cases.attempts, transient: cases.transient };
   }
 
   const patientIds = uniqueIds(cases.data, "patient_id");
   const caseIds = uniqueIds(cases.data, "id");
+  const emptyRead = Promise.resolve({
+    data: [] as unknown[],
+    error: false,
+    attempts: 0,
+    transient: false,
+    count: 0,
+  });
   const [patients, decisions, utilization] = await Promise.all([
     patientIds.length === 0
-      ? Promise.resolve({ data: [] as unknown[], error: null })
-      : supabase
-          .from("patients")
-          .select(PA_PATIENT_COLUMNS)
-          .eq("organization_id", access.organizationId)
-          .in("id", patientIds),
+      ? emptyRead
+      : readRows(() =>
+          supabase
+            .from("patients")
+            .select(PA_PATIENT_COLUMNS)
+            .eq("organization_id", access.organizationId)
+            .in("id", patientIds),
+        ),
     caseIds.length === 0
-      ? Promise.resolve({ data: [] as unknown[], error: null })
-      : supabase
-          .from("pa_decisions")
-          .select(PA_DECISION_COLUMNS)
-          .eq("organization_id", access.organizationId)
-          .is("superseded_at", null)
-          .in("prior_authorization_case_id", caseIds),
+      ? emptyRead
+      : readRows(() =>
+          supabase
+            .from("pa_decisions")
+            .select(PA_DECISION_COLUMNS)
+            .eq("organization_id", access.organizationId)
+            .is("superseded_at", null)
+            .in("prior_authorization_case_id", caseIds),
+        ),
     caseIds.length === 0
-      ? Promise.resolve({ data: [] as unknown[], error: null })
-      : supabase
-          .from("pa_utilization")
-          .select(PA_UTILIZATION_COLUMNS)
-          .eq("organization_id", access.organizationId)
-          .in("prior_authorization_case_id", caseIds),
+      ? emptyRead
+      : readRows(() =>
+          supabase
+            .from("pa_utilization")
+            .select(PA_UTILIZATION_COLUMNS)
+            .eq("organization_id", access.organizationId)
+            .in("prior_authorization_case_id", caseIds),
+        ),
   ]);
 
-  if (patients.error || decisions.error || utilization.error) {
-    return { status: "error" };
+  const failedRead = [patients, decisions, utilization].find((result) => result.error);
+  if (failedRead) {
+    return { status: "error", attempts: failedRead.attempts, transient: failedRead.transient };
   }
 
   const interpreted = interpretPaQueue({
@@ -143,12 +160,14 @@ export async function getOrganizationPriorAuthorization(
     return { status: "error" };
   }
 
-  const caseRow = await supabase
-    .from("prior_authorization_cases")
-    .select(PA_CASE_COLUMNS)
-    .eq("organization_id", access.organizationId)
-    .eq("case_code", caseCode)
-    .maybeSingle();
+  const caseRow = await readRows(() =>
+    supabase
+      .from("prior_authorization_cases")
+      .select(PA_CASE_COLUMNS)
+      .eq("organization_id", access.organizationId)
+      .eq("case_code", caseCode)
+      .maybeSingle(),
+  );
 
   if (caseRow.error) {
     return { status: "error" };
@@ -164,23 +183,29 @@ export async function getOrganizationPriorAuthorization(
   }
 
   const [patient, decisions, utilization] = await Promise.all([
-    supabase
-      .from("patients")
-      .select(PA_PATIENT_COLUMNS)
-      .eq("organization_id", access.organizationId)
-      .eq("id", patientId)
-      .maybeSingle(),
-    supabase
-      .from("pa_decisions")
-      .select(PA_DECISION_COLUMNS)
-      .eq("organization_id", access.organizationId)
-      .eq("prior_authorization_case_id", caseId)
-      .is("superseded_at", null),
-    supabase
-      .from("pa_utilization")
-      .select(PA_UTILIZATION_COLUMNS)
-      .eq("organization_id", access.organizationId)
-      .eq("prior_authorization_case_id", caseId),
+    readRows(() =>
+      supabase
+        .from("patients")
+        .select(PA_PATIENT_COLUMNS)
+        .eq("organization_id", access.organizationId)
+        .eq("id", patientId)
+        .maybeSingle(),
+    ),
+    readRows(() =>
+      supabase
+        .from("pa_decisions")
+        .select(PA_DECISION_COLUMNS)
+        .eq("organization_id", access.organizationId)
+        .eq("prior_authorization_case_id", caseId)
+        .is("superseded_at", null),
+    ),
+    readRows(() =>
+      supabase
+        .from("pa_utilization")
+        .select(PA_UTILIZATION_COLUMNS)
+        .eq("organization_id", access.organizationId)
+        .eq("prior_authorization_case_id", caseId),
+    ),
   ]);
 
   if (patient.error || decisions.error || utilization.error) {
@@ -216,25 +241,31 @@ async function attachDocumentFacts(
   cases: PaQueueCase[],
 ) {
   if (cases.length === 0) return cases;
-  const documents = await supabase
-    .from("pa_document_items")
-    .select(PA_DOCUMENT_FACT_COLUMNS)
-    .eq("organization_id", organizationId)
-    .in(
-      "prior_authorization_case_id",
-      cases.map((item) => item.id),
-    );
+  const caseIds = cases.map((item) => item.id);
+  const documents = await readRows(() =>
+    supabase
+      .from("pa_document_items")
+      .select(PA_DOCUMENT_FACT_COLUMNS)
+      .eq("organization_id", organizationId)
+      .in("prior_authorization_case_id", caseIds),
+  );
   const interpreted = interpretDocumentRows({
     organizationId,
     failed: Boolean(documents.error),
     rows: documents.data,
   });
+  const documentRead = {
+    attempts: documents.attempts,
+    unavailable: !interpreted.ok,
+    transient: !interpreted.ok && documents.transient,
+  };
   if (!interpreted.ok) {
-    return cases.map((item) => ({ ...item, documentItems: null }));
+    return cases.map((item) => ({ ...item, documentItems: null, documentRead }));
   }
   return cases.map((item) => ({
     ...item,
     documentItems: interpreted.byCase.get(item.id) ?? [],
+    documentRead,
   }));
 }
 
@@ -247,15 +278,29 @@ async function attachCoverageFacts(
     ...new Set(cases.flatMap((item) => (item.coverageId ? [item.coverageId] : []))),
   ];
   if (coverageIds.length === 0) {
-    return cases;
+    return cases.map((item) => ({
+      ...item,
+      eligibility: UNAVAILABLE_ELIGIBILITY,
+      eligibilityRead: { attempts: 0, unavailable: true, transient: false },
+    }));
   }
-  const coverages = await supabase
-    .from("insurance_coverages")
-    .select(PA_COVERAGE_FACT_COLUMNS)
-    .eq("organization_id", organizationId)
-    .in("id", coverageIds);
+  const coverages = await readRows(() =>
+    supabase
+      .from("insurance_coverages")
+      .select(PA_COVERAGE_FACT_COLUMNS)
+      .eq("organization_id", organizationId)
+      .in("id", coverageIds),
+  );
   if (coverages.error || !Array.isArray(coverages.data)) {
-    return cases.map((item) => ({ ...item, eligibility: UNAVAILABLE_ELIGIBILITY }));
+    return cases.map((item) => ({
+      ...item,
+      eligibility: UNAVAILABLE_ELIGIBILITY,
+      eligibilityRead: {
+        attempts: coverages.attempts,
+        unavailable: true,
+        transient: coverages.transient,
+      },
+    }));
   }
   const byId = new Map<
     string,
@@ -271,13 +316,18 @@ async function attachCoverageFacts(
   return cases.map((item) => {
     const coverage = item.coverageId ? byId.get(item.coverageId) : undefined;
     if (!coverage) {
-      return { ...item, eligibility: UNAVAILABLE_ELIGIBILITY };
+      return {
+        ...item,
+        eligibility: UNAVAILABLE_ELIGIBILITY,
+        eligibilityRead: { attempts: coverages.attempts, unavailable: true, transient: false },
+      };
     }
     return {
       ...item,
       payerName: item.payerName ?? coverage.payerName,
       planType: coverage.planType,
       eligibility: coverage.eligibility,
+      eligibilityRead: { attempts: coverages.attempts, unavailable: false, transient: false },
     };
   });
 }
