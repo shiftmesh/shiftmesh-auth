@@ -5,6 +5,11 @@ import { canonicalPaCode, READ_ATTEMPT_LIMIT, type FactRead } from "@/lib/prior-
 import { prepareStoredPacket } from "@/lib/prior-authorization/packet/prepare";
 import type { PacketEligibility } from "@/lib/prior-authorization/packet/types";
 import { monitorAuthorization } from "@/lib/prior-authorization/monitoring/monitor";
+import {
+  SIMULATED_DECISION_ADAPTER_ID,
+  SIMULATED_DECISION_MODEL_VERSION,
+  processSimulatedPayerResponses,
+} from "@/lib/prior-authorization/simulated-decision/process";
 import { inquiryFromStoredCase, proposeRequirement } from "@/lib/prior-authorization/requirement/evaluate";
 import { PAYER_ATTEMPT_LIMIT } from "@/lib/vob/automation/retry";
 
@@ -27,6 +32,7 @@ export const EXCEPTION_TYPES = [
   "expiration",
   "utilization",
   "authorization_conflict",
+  "simulated_decision",
 ] as const;
 
 export type ExceptionType = (typeof EXCEPTION_TYPES)[number];
@@ -42,6 +48,7 @@ export const EXCEPTION_ORIGINS = [
   "documentation",
   "packet",
   "read",
+  "simulated",
 ] as const;
 
 export type ExceptionOrigin = (typeof EXCEPTION_ORIGINS)[number];
@@ -63,6 +70,7 @@ export const NEXT_ACTIONS = [
   "review_reauthorization",
   "record_expiration",
   "record_utilization",
+  "review_simulated_response",
 ] as const;
 
 export type NextAction = (typeof NEXT_ACTIONS)[number];
@@ -168,6 +176,7 @@ export function buildExceptionBoard(input: {
   vobRead: FactRead;
   eligibilityReviews: readonly EligibilityReview[] | null;
   eligibilityRead: FactRead;
+  simulatedResponses?: readonly unknown[];
 }): ExceptionBoard {
   const items: WorkItem[] = [];
   const loaded = new Set<string>();
@@ -205,6 +214,49 @@ export function buildExceptionBoard(input: {
     for (const review of input.eligibilityReviews) {
       if (review.organizationId !== input.boundOrganizationId) continue;
       items.push(eligibilityItem(input.boundOrganizationId, input.evaluatedAt, review));
+    }
+  }
+
+  if (input.simulatedResponses && input.simulatedResponses.length > 0 && input.priorAuthorizations) {
+    const processed = processSimulatedPayerResponses({
+      boundOrganizationId: input.boundOrganizationId,
+      evaluatedAt: input.evaluatedAt,
+      knownCases: input.priorAuthorizations
+        .filter((item) => item.organizationId === input.boundOrganizationId)
+        .map((item) => ({
+          id: item.id,
+          caseCode: item.caseCode,
+          organizationId: item.organizationId,
+        })),
+      responses: input.simulatedResponses,
+    });
+    for (const exception of processed.exceptions) {
+      items.push(
+        workItem({
+          organizationId: input.boundOrganizationId,
+          evaluatedAt: input.evaluatedAt,
+          subject: "prior_authorization",
+          subjectId: exception.caseId,
+          subjectCode: exception.caseCode,
+          href: canonicalPaCode(exception.caseCode)
+            ? `/prior-authorizations/${exception.caseCode}`
+            : null,
+          dueOn: null,
+          draft: {
+            issueKey: exception.issueKey,
+            type: "simulated_decision",
+            recovery: "staff",
+            nextAction: "review_simulated_response",
+            attempts: 0,
+            attemptLimit: 0,
+            sources: ["simulated"],
+            ruleId: SIMULATED_DECISION_ADAPTER_ID,
+            ruleVersion: SIMULATED_DECISION_MODEL_VERSION,
+            evidenceReferences: [],
+            explanation: exception.explanation,
+          },
+        }),
+      );
     }
   }
 

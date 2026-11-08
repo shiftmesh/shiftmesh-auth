@@ -19,6 +19,7 @@ const ACTION_LABEL: Record<NextAction, string> = {
   review_reauthorization: "Review reauthorization",
   record_expiration: "Record the expiration date",
   record_utilization: "Record utilization",
+  review_simulated_response: "Review the simulated response",
 };
 
 export function ExceptionBoardView({
