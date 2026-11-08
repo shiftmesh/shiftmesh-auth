@@ -36,6 +36,7 @@ export async function processSimulatedDecisionAction(
   if (loaded.status !== "ok") return { status: "error" };
 
   const processed = processSimulatedPayerResponses({
+    mode: "request_deduplication",
     boundOrganizationId: access.operator.organizationId,
     evaluatedAt: new Date().toISOString(),
     knownCases: [

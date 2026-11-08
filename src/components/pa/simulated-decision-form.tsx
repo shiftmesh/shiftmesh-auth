@@ -5,6 +5,7 @@ import {
   processSimulatedDecisionAction,
   type SimulatedDecisionActionResult,
 } from "@/lib/prior-authorization/simulated-decision/action";
+import { REQUEST_LOCAL_DEDUPLICATION_NOTICE } from "@/lib/prior-authorization/simulated-decision/notices";
 
 export function SimulatedDecisionForm() {
   const [state, action, pending] = useActionState<SimulatedDecisionActionResult | null, FormData>(
@@ -75,12 +76,15 @@ function SimulatedDecisionResult({ state }: { state: SimulatedDecisionActionResu
       <p className="mt-2 text-sm leading-6 text-slate-700">
         Stored authorization status remains {state.storedAuthorizationLabel}. A simulated decision
         does not change that status, authorize treatment, authorize billing, or submit a real payer
-        request.
+        request. {REQUEST_LOCAL_DEDUPLICATION_NOTICE}
       </p>
       {decision ? (
         <dl className="mt-4 grid gap-3 sm:grid-cols-2">
           <Item label="Outcome" value={decision.outcome} />
-          <Item label="Disposition" value={decision.disposition} />
+          <Item
+            label="Disposition"
+            value={decision.disposition === "replay" ? "Duplicate in this request" : decision.disposition}
+          />
           <Item label="Service" value={decision.serviceName ?? "Not supplied"} />
           <Item label="Procedure code" value={decision.procedureCode ?? "Not supplied"} />
           <Item label="Effective" value={decision.effectiveOn ?? "Not supplied"} />

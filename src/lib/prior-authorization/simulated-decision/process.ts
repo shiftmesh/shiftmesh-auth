@@ -1,8 +1,11 @@
 import { isCalendarDate } from "@/lib/patients/coverage";
+import { REQUEST_LOCAL_DEDUPLICATION_NOTICE } from "@/lib/prior-authorization/simulated-decision/notices";
 
 /** Fictional payer responses only. Nothing here is written to a stored decision. */
 export const SIMULATED_DECISION_ADAPTER_ID = "simulated-payer-decisions";
 export const SIMULATED_DECISION_MODEL_VERSION = "2026.1";
+
+export { REQUEST_LOCAL_DEDUPLICATION_NOTICE };
 const SIMULATED_SOURCE = "simulated-payer";
 const OPAQUE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const CASE_CODE = /^PA-[0-9]+$/;
@@ -70,6 +73,7 @@ export type SimulatedQuarantine = {
     | "unknown_case"
     | "replay_conflict"
     | "out_of_order"
+    | "not_durable"
     | "conflicting_decision"
     | "unreliable_units";
   explanation: string;
@@ -88,6 +92,7 @@ export type SimulatedProcessingResult = {
   exceptions: readonly SimulatedDecisionException[];
   replays: readonly string[];
   ledger: readonly SimulatedLedgerEntry[];
+  deduplicationScope: "request" | "unavailable";
   authorizesTreatment: false;
   authorizesBilling: false;
   recordsStoredDecision: false;
@@ -116,7 +121,36 @@ export function processSimulatedPayerResponses(input: {
   knownCases: readonly KnownAuthorizationCase[];
   responses: readonly unknown[];
   ledger?: readonly SimulatedLedgerEntry[];
+  mode?: "request_deduplication" | "payer_ingestion";
+  durableReplay?: boolean;
 }): SimulatedProcessingResult {
+  if (input.mode === "payer_ingestion" || input.durableReplay === true) {
+    return {
+      decisions: [],
+      quarantined: [
+        {
+          responseId: null,
+          caseCode: null,
+          reason: "not_durable",
+          explanation:
+            "Durable payer-decision ingestion is not available. No response was accepted.",
+        },
+      ],
+      exceptions: [
+        {
+          caseId: "boundary",
+          caseCode: "Simulated response",
+          issueKey: "simulated:not_durable",
+          explanation:
+            "Durable payer-decision ingestion is not available. No response was accepted.",
+        },
+      ],
+      replays: [],
+      ledger: [],
+      deduplicationScope: "unavailable",
+      ...CLOSED,
+    };
+  }
   const ledger = [...(input.ledger ?? [])];
   const quarantined: SimulatedQuarantine[] = [];
   const replays = new Set<string>();
@@ -180,7 +214,8 @@ export function processSimulatedPayerResponses(input: {
         responseId: response.responseId,
         caseCode: response.caseCode,
         reason: "replay_conflict",
-        explanation: "This response identifier was already used for a different result.",
+        explanation:
+          "This response identifier was already used for a different result in this request. That is not durable idempotency.",
       });
       continue;
     }
@@ -248,6 +283,7 @@ export function processSimulatedPayerResponses(input: {
     ],
     replays: [...replays],
     ledger,
+    deduplicationScope: "request",
     ...CLOSED,
   };
 }

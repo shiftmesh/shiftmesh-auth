@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import { buildExceptionBoard } from "@/lib/exceptions/consolidate";
 import type { FactRead } from "@/lib/prior-authorization/model";
 import { monitorAuthorization } from "@/lib/prior-authorization/monitoring/monitor";
+import { REQUEST_LOCAL_DEDUPLICATION_NOTICE } from "@/lib/prior-authorization/simulated-decision/notices";
 import {
   processSimulatedPayerResponses,
   type KnownAuthorizationCase,
@@ -179,6 +180,38 @@ describe("simulated payer decisions", () => {
     assert.equal(pending.exceptions.length, 0);
     assert.equal(denied.decisions[0]?.outcome, "denied");
     assert.deepEqual(denied.exceptions.map((item) => item.issueKey), ["simulated:denied"]);
+  });
+
+  it("does not inherit a prior request ledger", () => {
+    const first = process([response()]);
+    const second = process([response()]);
+    assert.equal(first.deduplicationScope, "request");
+    assert.equal(second.replays.length, 0);
+    assert.equal(second.decisions[0]?.disposition, "accepted");
+    assert.equal(second.decisions[0]?.responseId, first.decisions[0]?.responseId);
+    assert.doesNotMatch(REQUEST_LOCAL_DEDUPLICATION_NOTICE, /durable idempotency is enabled|protected across requests/i);
+    assert.match(REQUEST_LOCAL_DEDUPLICATION_NOTICE, /not durable idempotency/);
+    assert.match(REQUEST_LOCAL_DEDUPLICATION_NOTICE, /later request does not remember/);
+  });
+
+  it("refuses to reuse the request ledger for payer ingestion", () => {
+    const first = process([response()]);
+    const refused = processSimulatedPayerResponses({
+      mode: "payer_ingestion",
+      durableReplay: true,
+      boundOrganizationId: ORG,
+      evaluatedAt: EVALUATED_AT,
+      knownCases: [KNOWN],
+      responses: [response({ responseId: "SIM-INGEST" })],
+      ledger: first.ledger,
+    });
+    assert.equal(refused.decisions.length, 0);
+    assert.equal(refused.ledger.length, 0);
+    assert.equal(refused.deduplicationScope, "unavailable");
+    assert.equal(refused.quarantined[0]?.reason, "not_durable");
+    assert.equal(refused.recordsStoredDecision, false);
+    assert.equal(refused.authorizesTreatment, false);
+    assert.equal(JSON.stringify(refused).includes("99214"), false);
   });
 
   it("adds a denial to the action queue and does not treat it as stored coverage", () => {
