@@ -12,6 +12,7 @@ import {
   proposeDocumentation,
   unavailableDocumentation,
 } from "@/lib/prior-authorization/documentation/evaluate";
+import { prepareAppeal } from "@/lib/prior-authorization/appeal/prepare";
 import { monitorAuthorization } from "@/lib/prior-authorization/monitoring/monitor";
 import { describeAuthorizationUse } from "@/lib/prior-authorization/monitoring/presentation";
 import { prepareStoredPacket } from "@/lib/prior-authorization/packet/prepare";
@@ -41,6 +42,12 @@ export function PaCaseRecord({ authorization }: { authorization: PaQueueCase }) 
     authorization,
   });
   const authorizationUse = describeAuthorizationUse(monitored, packet.disposition);
+  const appeal = prepareAppeal({
+    source: "stored",
+    boundOrganizationId: authorization.organizationId,
+    evaluatedAt,
+    authorization,
+  });
   const proposal = proposeRequirement({
     boundOrganizationId: authorization.organizationId,
     evaluatedAt: new Date().toISOString(),
@@ -66,6 +73,7 @@ export function PaCaseRecord({ authorization }: { authorization: PaQueueCase }) 
     ["Used units", unitsLabel(authorization.usedUnits)],
     ["Remaining units", monitored.remainingUnits === null ? "Unknown" : String(monitored.remainingUnits)],
     ["Authorization status", authorizationUse.authorizationLabel],
+    ["Appeal draft", appeal.status === "not_eligible" ? "Not an appeal candidate" : appeal.status.replaceAll("_", " ")],
   ];
 
   return (
@@ -102,7 +110,12 @@ export function PaCaseRecord({ authorization }: { authorization: PaQueueCase }) 
         {authorizationUse.notice} Remaining units are{" "}
         {monitored.remainingUnits === null ? "unknown" : monitored.remainingUnits}. Reauthorization
         readiness is {monitored.reauthorization}. This does not submit a reauthorization, extend an
-        approval, or change utilization.
+        approval, or change utilization. Appeal draft is {appeal.status.replaceAll("_", " ")}.{" "}
+        {appeal.status === "not_eligible"
+          ? "Only a stored denial can start an appeal."
+          : "No appeal deadline is recorded. The expiration date and operational due date were not used."}{" "}
+        Medical necessity, signatures, and provider attestations are not included. The draft is not
+        submitted and does not establish authorization.
       </p>
     </section>
   );

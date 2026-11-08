@@ -4,6 +4,7 @@ import type { DocumentIndicator } from "@/lib/prior-authorization/documentation/
 import { canonicalPaCode, READ_ATTEMPT_LIMIT, type FactRead } from "@/lib/prior-authorization/model";
 import { prepareStoredPacket } from "@/lib/prior-authorization/packet/prepare";
 import type { PacketEligibility } from "@/lib/prior-authorization/packet/types";
+import { prepareAppeal } from "@/lib/prior-authorization/appeal/prepare";
 import { monitorAuthorization } from "@/lib/prior-authorization/monitoring/monitor";
 import {
   SIMULATED_DECISION_ADAPTER_ID,
@@ -33,6 +34,7 @@ export const EXCEPTION_TYPES = [
   "utilization",
   "authorization_conflict",
   "simulated_decision",
+  "appeal",
 ] as const;
 
 export type ExceptionType = (typeof EXCEPTION_TYPES)[number];
@@ -71,6 +73,9 @@ export const NEXT_ACTIONS = [
   "record_expiration",
   "record_utilization",
   "review_simulated_response",
+  "record_denial_reason",
+  "review_appeal_documents",
+  "resolve_appeal_conflict",
 ] as const;
 
 export type NextAction = (typeof NEXT_ACTIONS)[number];
@@ -130,9 +135,11 @@ export type PaExceptionCase = {
   queueStatus: string;
   decision: {
     kind: "none" | "approved" | "partial_approval" | "denied";
+    decisionOn?: string | null;
     effectiveOn: string | null;
     expirationOn: string | null;
     approvedUnits: number;
+    denialReason?: import("@/lib/prior-authorization/model").DenialReason;
   } | null;
   usedUnits: number | null;
 };
@@ -495,6 +502,35 @@ function paItems(organizationId: string, evaluatedAt: string, item: PaExceptionC
         draft,
       }),
     ),
+    ...prepareAppeal({
+      source: "stored",
+      boundOrganizationId: organizationId,
+      evaluatedAt,
+      authorization: item,
+    }).exceptions.map((issue) =>
+      workItem({
+        organizationId,
+        evaluatedAt,
+        subject: "prior_authorization",
+        subjectId: item.id,
+        subjectCode: item.caseCode,
+        href,
+        dueOn: null,
+        draft: {
+          issueKey: issue.issueKey,
+          type: "appeal",
+          recovery: "staff",
+          nextAction: appealAction(issue.issueKey),
+          attempts: 0,
+          attemptLimit: 0,
+          sources: ["case"],
+          ruleId: "FA-ADMIN-2026",
+          ruleVersion: "2026.1",
+          evidenceReferences: [],
+          explanation: issue.explanation,
+        },
+      }),
+    ),
     ...monitored.exceptions.map((issue) =>
       workItem({
         organizationId,
@@ -520,6 +556,14 @@ function paItems(organizationId: string, evaluatedAt: string, item: PaExceptionC
       }),
     ),
   ];
+}
+
+function appealAction(issueKey: string): NextAction {
+  if (issueKey === "appeal:denial_reason") return "record_denial_reason";
+  if (issueKey === "appeal:documents") return "review_appeal_documents";
+  if (issueKey === "appeal:conflict") return "resolve_appeal_conflict";
+  if (issueKey === "appeal:procedure_code") return "record_procedure_code";
+  return "review_failed_read";
 }
 
 function eligibilityItem(

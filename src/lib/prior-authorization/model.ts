@@ -17,7 +17,9 @@ export const PA_PATIENT_COLUMNS =
   "id, organization_id, patient_code, display_name, program";
 
 export const PA_DECISION_COLUMNS =
-  "id, organization_id, prior_authorization_case_id, kind, decision_on, effective_on, expiration_on, approved_units";
+  "id, organization_id, prior_authorization_case_id, kind, decision_on, effective_on, expiration_on, approved_units, denial_reason_category";
+
+const DENIAL_REASON_CODE = /^[a-z0-9_]{1,40}$/;
 
 export const PA_UTILIZATION_COLUMNS =
   "id, organization_id, prior_authorization_case_id, used_units";
@@ -62,12 +64,18 @@ export type PaRequirement = (typeof PA_REQUIREMENTS)[number];
 export type PaDecisionKind = (typeof PA_DECISION_KINDS)[number];
 export type PaStage = keyof typeof PA_STAGE_LABELS;
 
+export type DenialReason =
+  | { state: "absent" }
+  | { state: "structured"; code: string }
+  | { state: "withheld" };
+
 export type PaDecisionRead = {
   kind: PaDecisionKind;
   decisionOn: string | null;
   effectiveOn: string | null;
   expirationOn: string | null;
   approvedUnits: number;
+  denialReason: DenialReason;
 };
 
 export type PaDocumentIndicator = {
@@ -388,8 +396,16 @@ function mapDecision(value: unknown, organizationId: string) {
       effectiveOn,
       expirationOn,
       approvedUnits: row.approved_units,
+      denialReason: interpretDenialReason(row.denial_reason_category),
     },
   };
+}
+
+function interpretDenialReason(value: unknown): DenialReason {
+  if (value === null || value === undefined || value === "") return { state: "absent" };
+  if (typeof value !== "string") return { state: "withheld" };
+  const code = value.trim();
+  return DENIAL_REASON_CODE.test(code) ? { state: "structured", code } : { state: "withheld" };
 }
 
 function mapUtilization(value: unknown, organizationId: string) {
