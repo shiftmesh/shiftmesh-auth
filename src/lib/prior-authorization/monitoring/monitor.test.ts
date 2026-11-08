@@ -129,7 +129,7 @@ describe("authorization monitoring", () => {
     const fractional = monitor({ usedUnits: 1.5 });
     assert.equal(missing.remainingUnits, null);
     assert.equal(missing.exceptions.some((item) => item.issueKey === "authorization:utilization_missing"), true);
-    assert.equal(missing.status, "approved");
+    assert.equal(missing.status, "unknown");
     assert.equal(fractional.remainingUnits, null);
     assert.equal(fractional.exceptions.some((item) => item.issueKey === "authorization:utilization_unreliable"), true);
     assert.notEqual(fractional.status, "exhausted");

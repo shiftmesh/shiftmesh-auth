@@ -153,7 +153,13 @@ export function monitorAuthorization(input: {
     remainingUnits !== null &&
     remainingUnits <= rule.remainingUnitWarning;
 
-  const status: AuthorizationStatus = expired ? "expired" : exhausted ? "exhausted" : "approved";
+  const status: AuthorizationStatus = expired
+    ? "expired"
+    : exhausted
+      ? "exhausted"
+      : units.comparable && expirationOn !== null
+        ? "approved"
+        : "unknown";
   const candidate = expired || expiring || exhausted || nearLimit;
   const readiness = candidate
     ? reauthorizationReadiness(authorization, input.boundOrganizationId, input.evaluatedAt)
@@ -192,7 +198,7 @@ export function monitorAuthorization(input: {
         evidenceReferences,
       }),
     );
-  } else if (status === "approved" && expirationOn === null) {
+  } else if (expirationOn === null) {
     exceptions.push(
       exception({
         issueKey: "authorization:expiration_missing",
