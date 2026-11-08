@@ -1,4 +1,6 @@
 import { mapEligibilityExceptionRows, type EligibilityExceptionItem } from "@/lib/vob/automation/exceptions";
+import { isCalendarDate } from "@/lib/patients/coverage";
+import { READ_ATTEMPT_LIMIT } from "@/lib/prior-authorization/model";
 import { getOperatorContext } from "@/lib/auth/membership";
 import { CURRENT_COVERAGE_COLUMNS } from "@/lib/patients/coverage";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
@@ -70,7 +72,20 @@ async function openVobClient() {
 
 export type EligibilityExceptionList =
   | { status: "ok"; items: EligibilityExceptionItem[] }
-  | { status: "error" }
+  | { status: "error"; attempts: number; transient: boolean }
+  | { status: "restricted" }
+  | { status: "unauthenticated" };
+
+export type VobExceptionSubject = {
+  id: string;
+  organizationId: string;
+  vobCode: string;
+  dueOn: string | null;
+};
+
+export type VobExceptionSubjectList =
+  | { status: "ok"; subjects: VobExceptionSubject[]; truncated: boolean }
+  | { status: "error"; attempts: number; transient: boolean }
   | { status: "restricted" }
   | { status: "unauthenticated" };
 
@@ -85,17 +100,19 @@ export async function listEligibilityExceptions(): Promise<EligibilityExceptionL
 
   const supabase = await openVobClient();
   if (!supabase) {
-    return { status: "error" };
+    return { status: "error", attempts: 0, transient: false };
   }
 
-  const exceptions = await supabase
-    .from("eligibility_automation_exceptions")
-    .select("vob_case_id, outcome, reason, received_at")
-    .eq("organization_id", access.organizationId)
-    .order("received_at", { ascending: true })
-    .limit(100);
+  const exceptions = await readRows(() =>
+    supabase
+      .from("eligibility_automation_exceptions")
+      .select("vob_case_id, outcome, reason, received_at")
+      .eq("organization_id", access.organizationId)
+      .order("received_at", { ascending: true })
+      .limit(100),
+  );
   if (exceptions.error || !Array.isArray(exceptions.data)) {
-    return { status: "error" };
+    return { status: "error", attempts: exceptions.attempts, transient: exceptions.transient };
   }
 
   const caseIds = exceptions.data
@@ -116,13 +133,13 @@ export async function listEligibilityExceptions(): Promise<EligibilityExceptionL
           .eq("organization_id", access.organizationId)
           .in("id", caseIds);
   if (codes.error || !Array.isArray(codes.data)) {
-    return { status: "error" };
+    return { status: "error", attempts: 1, transient: Boolean(codes.error) };
   }
 
   const caseCodes = new Map<string, string>();
   for (const row of codes.data) {
     if (!row || typeof row !== "object") {
-      return { status: "error" };
+      return { status: "error", attempts: 1, transient: false };
     }
     const record = row as { id?: unknown; vob_code?: unknown };
     if (typeof record.id === "string" && typeof record.vob_code === "string") {
@@ -131,9 +148,78 @@ export async function listEligibilityExceptions(): Promise<EligibilityExceptionL
   }
   const items = mapEligibilityExceptionRows(exceptions.data, caseCodes);
   if (!items) {
-    return { status: "error" };
+    return { status: "error", attempts: exceptions.attempts, transient: false };
   }
   return { status: "ok", items };
+}
+
+export async function listVobExceptionSubjects(): Promise<VobExceptionSubjectList> {
+  const access = await resolveVobAccess();
+  if (access.status === "unauthenticated") {
+    return { status: "unauthenticated" };
+  }
+  if (access.status !== "ok") {
+    return { status: "restricted" };
+  }
+  const supabase = await openVobClient();
+  if (!supabase) {
+    return { status: "error", attempts: 0, transient: false };
+  }
+  const cases = await readRows(() =>
+    supabase
+      .from("vob_cases")
+      .select("id, organization_id, vob_code, due_on", { count: "exact" })
+      .eq("organization_id", access.organizationId)
+      .order("vob_code", { ascending: true })
+      .limit(1000),
+  );
+  const count = cases.count ?? null;
+  if (cases.error || !Array.isArray(cases.data) || count === null) {
+    return { status: "error", attempts: cases.attempts, transient: cases.transient };
+  }
+  const subjects: VobExceptionSubject[] = [];
+  for (const row of cases.data) {
+    if (!row || typeof row !== "object" || Array.isArray(row)) {
+      return { status: "error", attempts: cases.attempts, transient: false };
+    }
+    const record = row as Record<string, unknown>;
+    if (record.organization_id !== access.organizationId) {
+      return { status: "error", attempts: cases.attempts, transient: false };
+    }
+    if (typeof record.id !== "string" || typeof record.vob_code !== "string") {
+      return { status: "error", attempts: cases.attempts, transient: false };
+    }
+    const dueOn = record.due_on;
+    if (dueOn !== null && (typeof dueOn !== "string" || !isCalendarDate(dueOn))) {
+      return { status: "error", attempts: cases.attempts, transient: false };
+    }
+    subjects.push({
+      id: record.id,
+      organizationId: access.organizationId,
+      vobCode: record.vob_code,
+      dueOn,
+    });
+  }
+  return { status: "ok", subjects, truncated: count > cases.data.length };
+}
+
+async function readRows(
+  query: () => PromiseLike<{ data: unknown; error: { message?: string } | null; count?: number | null }>,
+) {
+  let attempts = 0;
+  let last: { data: unknown; error: { message?: string } | null; count?: number | null } = {
+    data: null,
+    error: { message: "not run" },
+    count: null,
+  };
+  while (attempts < READ_ATTEMPT_LIMIT) {
+    attempts += 1;
+    last = await query();
+    if (!last.error) {
+      return { ...last, attempts, transient: false };
+    }
+  }
+  return { ...last, attempts, transient: true };
 }
 
 export async function listOrganizationVobQueue(): Promise<VobQueueListResult> {

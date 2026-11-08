@@ -1,12 +1,12 @@
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { PatientStatusPanel } from "@/components/patients/patient-status-panel";
 import { VobQueueHeader } from "@/components/vob/vob-queue-header";
 import { VobSummaryCards } from "@/components/vob/vob-summary-cards";
 import { VobUncoveredPatients } from "@/components/vob/vob-uncovered-patients";
-import { EligibilityExceptionQueue } from "@/components/vob/eligibility-exception-queue";
 import { VobWorkQueue } from "@/components/vob/vob-work-queue";
 import { OrganizationRecordNotice } from "@/components/layout/organization-record-notice";
-import { listEligibilityExceptions, listOrganizationVobQueue } from "@/lib/vob/read";
+import { listOrganizationVobQueue } from "@/lib/vob/read";
 import {
   filterUncoveredPatients,
   filterVobPolicies,
@@ -24,10 +24,7 @@ export default async function VobQueuePage({
 }) {
   const params = await searchParams;
   const filters = parseVobQueueFilters(params);
-  const [result, exceptions] = await Promise.all([
-    listOrganizationVobQueue(),
-    listEligibilityExceptions(),
-  ]);
+  const result = await listOrganizationVobQueue();
 
   if (result.status === "unauthenticated") {
     redirect("/login");
@@ -61,21 +58,14 @@ export default async function VobQueuePage({
           again.
         </PatientStatusPanel>
       ) : null}
-      {exceptions.status === "ok" ? <EligibilityExceptionQueue items={exceptions.items} /> : null}
-      {exceptions.status === "error" ? (
-        <section
-          role="alert"
-          aria-label="Eligibility exceptions unavailable"
-          className="rounded-xl border border-red-200 bg-white p-6 shadow-sm"
-        >
-          <h2 className="text-lg font-semibold text-slate-900">
-            Eligibility exceptions could not be loaded
-          </h2>
-          <p className="mt-2 max-w-2xl text-[15px] leading-6 text-slate-600">
-            The exception queue is temporarily unavailable. Refresh the page and try
-            again. If this persists, contact your administrator.
-          </p>
-        </section>
+      {result.status === "ok" ? (
+        <p className="text-sm text-slate-600">
+          <Link href="/action-queue" className="underline underline-offset-4">
+            Action queue
+          </Link>{" "}
+          lists eligibility exceptions that need staff. This page does not retry a payer or
+          record an eligibility decision.
+        </p>
       ) : null}
       {result.status === "ok" && summary ? (
         <>

@@ -76,6 +76,14 @@ export type PaDocumentIndicator = {
   status: "complete" | "missing" | "not_required";
 };
 
+export type FactRead = {
+  attempts: number;
+  unavailable: boolean;
+  transient: boolean;
+};
+
+export const READ_ATTEMPT_LIMIT = 3;
+
 export type PaQueueCase = {
   id: string;
   organizationId: string;
@@ -91,6 +99,8 @@ export type PaQueueCase = {
   procedureCode: string | null;
   serviceOn: string | null;
   eligibility: PacketEligibility;
+  documentRead: FactRead;
+  eligibilityRead: FactRead;
   stage: PaStage;
   stageLabel: string;
   requirement: PaRequirement;
@@ -335,6 +345,8 @@ function mapCase(value: unknown, organizationId: string) {
     procedureCode,
     serviceOn,
     eligibility: UNAVAILABLE_ELIGIBILITY,
+    documentRead: { attempts: 0, unavailable: false, transient: false },
+    eligibilityRead: { attempts: 0, unavailable: true, transient: false },
     stage: row.current_stage,
     stageLabel: PA_STAGE_LABELS[row.current_stage],
     requirement: row.pa_requirement,
