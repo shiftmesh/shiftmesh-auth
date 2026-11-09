@@ -183,7 +183,8 @@ begin
   if p_lease_token is not null
      and v_job.lease_token is null
      and v_job.accepted_lease_token = p_lease_token
-     and v_job.state in ('completed', 'failed', 'needs_review', 'retry_wait') then
+     and v_job.state in ('completed', 'failed', 'needs_review', 'retry_wait')
+     and (v_job.state <> 'completed' or v_job.outcome_code = p_outcome_code) then
     result_outcome := 'replay';
     result_state := v_job.state;
     result_next_job_id := null;
@@ -198,15 +199,19 @@ begin
     raise exception 'workflow lease is not held'
       using errcode = '42501';
   end if;
+  if p_disposition <> 'completed' and p_next_stage is not null then
+    raise exception 'workflow settlement is not valid'
+      using errcode = '22023';
+  end if;
   if p_disposition = 'completed' then
     if p_failure_category is not null
-       or p_outcome_code not in (
-         'eligibility_verified',
-         'requirement_recorded',
-         'documentation_ready',
-         'packet_prepared',
-         'monitored',
-         'reauthorization_prepared'
+       or not (
+         (v_job.stage = 'eligibility_verification' and p_outcome_code = 'eligibility_verified' and p_next_stage = 'pa_requirement')
+         or (v_job.stage = 'pa_requirement' and p_outcome_code = 'requirement_recorded' and p_next_stage = 'documentation_check')
+         or (v_job.stage = 'documentation_check' and p_outcome_code = 'documentation_ready' and p_next_stage = 'packet_preparation')
+         or (v_job.stage = 'packet_preparation' and p_outcome_code = 'packet_prepared' and p_next_stage = 'authorization_monitoring')
+         or (v_job.stage = 'authorization_monitoring' and p_outcome_code = 'monitored' and (p_next_stage = 'reauthorization' or p_next_stage is null))
+         or (v_job.stage = 'reauthorization' and p_outcome_code = 'reauthorization_prepared' and p_next_stage is null)
        ) then
       raise exception 'workflow settlement is not valid'
         using errcode = '22023';

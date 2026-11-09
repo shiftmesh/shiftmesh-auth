@@ -8,7 +8,7 @@ The migration `supabase/migrations/20261108210000_workflow_execution.sql` is for
 
 ## Execution
 
-`executeWorkflowOnce` recovers expired leases, claims the next due job, and calls `planWorkflow`. The planner remains the only stage rule. On completion, the same database function writes the outcome and inserts the next stage with the idempotency key `stage-caseAnchor`. A repeat uses that key and does not add a second job. Missing, conflicting, outdated, or unverifiable facts settle to `needs_review` and do not enqueue a later stage.
+`executeWorkflowOnce` recovers expired leases, claims the next due job, and calls `planWorkflow`. The planner remains the only stage rule. The database also rejects a success code or next stage that does not belong to the claimed stage, including a skipped, backward, or extra stage after reauthorization. On completion, the same database function writes the outcome and inserts the next stage with the idempotency key `stage-caseAnchor`. A rejected finish changes nothing. A repeat uses that key and does not add a second job. Missing, conflicting, outdated, or unverifiable facts settle to `needs_review` and do not enqueue a later stage.
 
 The caller supplies structured facts. The engine does not read patient narratives, member identifiers, or payer payloads, and it does not write them to logs.
 

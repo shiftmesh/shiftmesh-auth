@@ -88,6 +88,10 @@ test(
       forged: "denied",
       "direct-worker": "denied",
       "audit-update": "denied",
+      "forged-outcome": "denied|pending|1",
+      "skipped-stage": "denied|pending|1",
+      "wrong-next": "denied|pending|1",
+      "terminal-next": "denied|pending|1",
       "rollback-jobs": "0",
     };
     for (const [label, detail] of Object.entries(expected)) {
@@ -181,6 +185,8 @@ declare
   v_next uuid;
   v_stage text;
   v_code text;
+  v_anchor text;
+  v_label text;
   v_count integer;
   v_text text;
   v_outcome text;
@@ -247,7 +253,7 @@ begin
   select result_job_id into v_job from public.worker_enqueue_job(v_org_a, 'CASE0002', 'eligibility_verification');
   select result_lease_token into v_token from public.worker_claim_next_job(v_org_a);
   perform * from public.worker_finish_job(
-    v_org_a, v_job, v_token, 'needs_review', 'eligibility_verified', 'missing_eligibility', 'pa_requirement'
+    v_org_a, v_job, v_token, 'needs_review', 'eligibility_verified', 'missing_eligibility', null
   );
   reset role;
   select count(*) into v_count from public.workflow_jobs where case_anchor = 'CASE0002' and stage = 'pa_requirement';
@@ -316,6 +322,40 @@ begin
   insert into exec_proof values ('audit-update', v_text);
 
   set role workflow_worker;
+  for v_anchor, v_stage, v_code, v_label in
+    select anchor, stage, outcome_code, label
+    from (values
+      ('CASE0010', 'eligibility_verification', 'packet_prepared', 'forged-outcome'),
+      ('CASE0011', 'eligibility_verification', 'eligibility_verified', 'skipped-stage'),
+      ('CASE0012', 'documentation_check', 'documentation_ready', 'wrong-next'),
+      ('CASE0013', 'reauthorization', 'reauthorization_prepared', 'terminal-next')
+    ) as bad(anchor, stage, outcome_code, label)
+  loop
+    select result_job_id into v_job from public.worker_enqueue_job(v_org_a, v_anchor, v_stage);
+    begin
+      select result_lease_token into v_token from public.worker_claim_next_job(v_org_a);
+      if v_label = 'forged-outcome' then
+        perform * from public.worker_finish_job(v_org_a, v_job, v_token, 'completed', v_code, null, 'pa_requirement');
+      elsif v_label = 'skipped-stage' then
+        perform * from public.worker_finish_job(v_org_a, v_job, v_token, 'completed', v_code, null, 'documentation_check');
+      elsif v_label = 'wrong-next' then
+        perform * from public.worker_finish_job(v_org_a, v_job, v_token, 'completed', v_code, null, 'eligibility_verification');
+      else
+        perform * from public.worker_finish_job(v_org_a, v_job, v_token, 'completed', v_code, null, 'pa_requirement');
+      end if;
+      v_text := 'allowed';
+    exception when invalid_parameter_value then
+      v_text := 'denied';
+    end;
+    reset role;
+    select state into v_outcome from public.workflow_jobs where id = v_job;
+    select count(*) into v_count from public.workflow_jobs where case_anchor = v_anchor;
+    insert into exec_proof values (v_label, v_text || '|' || v_outcome || '|' || v_count::text);
+    update public.workflow_jobs
+    set state = 'failed', failure_category = 'permanent'
+    where id = v_job and state = 'pending';
+    set role workflow_worker;
+  end loop;
   begin
     perform * from public.worker_enqueue_job(v_org_a, 'CASE0099', 'reauthorization');
     raise exception 'force rollback' using errcode = 'P0001';

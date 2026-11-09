@@ -119,6 +119,21 @@ describe("workflow execution", () => {
     assert.equal(jobs.every((job) => job.state === "completed"), true);
   });
 
+  it("does not complete a stage when facts are conflicting, outdated, or unverifiable", async () => {
+    for (const eligibility of ["conflicting", "outdated", "unverifiable"] as const) {
+      const { jobs, gateway } = memoryGateway(`CASE-${eligibility}`);
+      const step = await executeWorkflowOnce({
+        organizationId: "00000000-0000-4000-8000-0000000000a1",
+        facts: { eligibility, documentation: "ready", reauthorizationRecorded: true },
+        gateway,
+      });
+      assert.equal(step.status, "needs_review");
+      assert.equal(step.nextStage, null);
+      assert.equal(jobs.length, 1);
+      assert.equal(jobs[0]?.state, "needs_review");
+    }
+  });
+
   it("does not enqueue a later stage when eligibility is missing", async () => {
     const { jobs, gateway } = memoryGateway("CASE0002");
     const step = await executeWorkflowOnce({
