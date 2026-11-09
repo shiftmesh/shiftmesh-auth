@@ -32,8 +32,9 @@ export default async function WorkflowsPage() {
       <header>
         <h1 className="text-3xl font-semibold tracking-tight text-slate-900">Workflow health</h1>
         <p className="mt-2 max-w-3xl text-[15px] leading-6 text-slate-600">
-          Read-only counts for this organization. No scheduled worker is running. A prepared packet
-          is not payer approval or submission, and real payer operations stay disabled.
+          Read-only counts for this organization. The execution identity is not activated and no
+          worker is scheduled. A prepared packet is not payer approval or submission, and real payer
+          operations stay disabled.
         </p>
       </header>
       <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
@@ -44,9 +45,21 @@ export default async function WorkflowsPage() {
         <Count label="Completed" value={health.completed} />
       </dl>
       <section className="rounded-lg border border-slate-200 bg-white p-5">
-        <h2 className="text-lg font-semibold text-slate-900">Unresolved jobs</h2>
+        <h2 className="text-lg font-semibold text-slate-900">Execution outcomes</h2>
+        {health.outcomes.length === 0 ? (
+          <p className="mt-3 text-sm text-slate-700">No recorded execution outcomes.</p>
+        ) : (
+          <ul className="mt-3 flex flex-col gap-2">
+            {health.outcomes.map((outcome) => (
+              <li key={outcome.outcomeCode} className="text-sm text-slate-800">
+                {outcome.outcomeCode}: {outcome.count}
+              </li>
+            ))}
+          </ul>
+        )}
+        <h2 className="mt-6 text-lg font-semibold text-slate-900">Blocked cases</h2>
         <p className="mt-2 text-sm text-slate-600">
-          Worker scheduled: no. Real payer operations: disabled.
+          Worker activated: no. Worker scheduled: no. Real payer operations: disabled.
         </p>
         {health.attention.length === 0 ? (
           <p className="mt-4 text-sm text-slate-700">No failed or review jobs.</p>

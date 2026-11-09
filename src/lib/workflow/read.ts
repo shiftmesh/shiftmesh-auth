@@ -11,6 +11,8 @@ export type WorkflowHealth = {
   completed: number;
   realPayerOperationsEnabled: false;
   workerScheduled: false;
+  workerActivated: false;
+  outcomes: readonly { outcomeCode: string; count: number }[];
   attention: readonly {
     id: string;
     stage: string;
@@ -36,11 +38,12 @@ export async function loadWorkflowHealth(): Promise<WorkflowHealthResult> {
   const rows = await readRows(() =>
     supabase
       .from("workflow_jobs")
-      .select("id, stage, state, failure_category, attempt_count")
+      .select("id, stage, state, failure_category, attempt_count, outcome_code")
       .eq("organization_id", access.operator.organizationId),
   );
   if (rows.error || !Array.isArray(rows.data)) return { status: "unavailable" };
   const counts = { pending: 0, running: 0, retrying: 0, blocked: 0, completed: 0 };
+  const outcomeCounts = new Map<string, number>();
   const attention: WorkflowHealth["attention"][number][] = [];
   for (const row of rows.data) {
     if (!row || typeof row !== "object") return { status: "unavailable" };
@@ -52,7 +55,11 @@ export async function loadWorkflowHealth(): Promise<WorkflowHealthResult> {
     if (state === "pending") counts.pending += 1;
     else if (state === "running") counts.running += 1;
     else if (state === "retry_wait") counts.retrying += 1;
-    else if (state === "completed") counts.completed += 1;
+    else if (state === "completed") {
+      counts.completed += 1;
+      const outcome = text(record, "outcome_code");
+      if (outcome) outcomeCounts.set(outcome, (outcomeCounts.get(outcome) ?? 0) + 1);
+    }
     else if (state === "needs_review" || state === "failed") {
       counts.blocked += 1;
       attention.push({
@@ -72,6 +79,8 @@ export async function loadWorkflowHealth(): Promise<WorkflowHealthResult> {
       ...counts,
       realPayerOperationsEnabled: false,
       workerScheduled: false,
+      workerActivated: false,
+      outcomes: [...outcomeCounts.entries()].map(([outcomeCode, count]) => ({ outcomeCode, count })),
       attention,
     },
   };
