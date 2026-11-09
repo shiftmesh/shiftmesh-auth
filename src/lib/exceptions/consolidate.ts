@@ -145,7 +145,12 @@ export type ExceptionBoard = {
   noHumanActionCount: number | null;
   sourcesIncomplete: boolean;
   eligibilityUnavailable: boolean;
-  workflowOperations: { automated: number; blocked: number; humanRequired: number } | null;
+  workflowOperations: {
+    automated: number;
+    blocked: number;
+    recovered: number;
+    humanRequired: number;
+  } | null;
   fingerprint: string;
 };
 

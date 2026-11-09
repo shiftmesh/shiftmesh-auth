@@ -72,6 +72,7 @@ export function summarizeWorkflowOperations(input: {
   return {
     automated: input.events.filter((event) => event.action === "automated_recovery").length,
     blocked: input.events.filter((event) => event.action === "blocked_recovery").length,
+    recovered: input.events.filter((event) => event.action === "health_recovered").length,
     humanRequired: input.exceptions.filter(isHumanRequiredWorkflowException).length,
   };
 }

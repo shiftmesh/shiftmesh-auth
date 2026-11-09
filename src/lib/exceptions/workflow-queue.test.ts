@@ -116,12 +116,18 @@ describe("durable workflow exceptions on the action queue", () => {
         { category: "missing_documentation", resumePosture: "administratively_closed", resolution: "authorized" },
         { category: "conflicting_eligibility", resumePosture: "resumed", resolution: "verified_evidence" },
       ],
-      events: [{ action: "automated_recovery" }, { action: "blocked_recovery" }],
+      events: [
+        { action: "automated_recovery" },
+        { action: "blocked_recovery" },
+        { action: "health_recovered" },
+      ],
     });
     assert.equal(result.staff.length, summary.humanRequired);
     assert.equal(result.workflowOperations?.humanRequired, summary.humanRequired);
     assert.equal(summary.automated, 1);
     assert.equal(summary.blocked, 1);
+    assert.equal(summary.recovered, 1);
+    assert.equal(result.workflowOperations?.recovered, 0);
   });
 
   it("ranks retry exhaustion and conflicting evidence ahead of missing documentation", () => {

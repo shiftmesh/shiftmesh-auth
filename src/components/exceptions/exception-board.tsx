@@ -75,7 +75,18 @@ export function ExceptionBoardView({
           }}
         />
       </section>
-      <section aria-label="Workflow operation counts" className="grid gap-4 sm:grid-cols-3">
+      <section aria-label="Workflow operation counts" className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <MetricCard
+          metric={{
+            id: "recovered",
+            label: "Recovered",
+            value: board.workflowOperations ? String(board.workflowOperations.recovered) : "Unknown",
+            supportingText: board.workflowOperations
+              ? "Technical jobs released by the health sweep"
+              : "A workflow source could not be loaded, so this count is unknown",
+            tone: "neutral",
+          }}
+        />
         <MetricCard
           metric={{
             id: "automated-recoveries",
