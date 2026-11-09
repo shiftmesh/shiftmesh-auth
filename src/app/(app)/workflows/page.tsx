@@ -43,7 +43,16 @@ export default async function WorkflowsPage() {
         <Count label="Retrying" value={health.retrying} />
         <Count label="Blocked" value={health.blocked} />
         <Count label="Completed" value={health.completed} />
+        <Count label="Stalled" value={health.monitor.stalled} />
+        <Count label="Review" value={health.monitor.needsReview} />
+        <Count label="Exhausted" value={health.monitor.retryExhausted} />
+        <Count label="Recoveries" value={health.monitor.recoveryEvents} />
+        <Count label="Exceptions" value={health.monitor.exceptions.filter((item) => !item.resolved && item.staffAction).length} />
       </dl>
+      <p className="text-sm text-slate-600">
+        Synthetic completions: {health.monitor.syntheticCompletions}. These are not real payer
+        authorizations. Open staff exceptions stay open when evidence is still missing.
+      </p>
       <section className="rounded-lg border border-slate-200 bg-white p-5">
         <h2 className="text-lg font-semibold text-slate-900">Execution outcomes</h2>
         {health.outcomes.length === 0 ? (
