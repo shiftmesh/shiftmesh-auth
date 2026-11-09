@@ -68,7 +68,11 @@ export default async function WorkflowsPage() {
         Administrator-entered facts are not payer-verified. Automated recovery applies only to
         transient technical failures. It does not approve treatment.
       </p>
-      <dl className="grid gap-3 sm:grid-cols-3">
+      <p className="text-sm text-slate-600">
+        The health sweep is not scheduled. It does not approve treatment.
+      </p>
+      <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <Count label="Recovered" value={health.recovery.recovered} />
         <Count label="Automated recoveries" value={health.recovery.automated} />
         <Count label="Blocked recoveries" value={health.recovery.blocked} />
         <Count label="Human required" value={health.recovery.humanRequired} />

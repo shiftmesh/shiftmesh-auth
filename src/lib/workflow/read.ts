@@ -26,6 +26,7 @@ export type WorkflowHealth = {
   recovery: {
     automated: number;
     blocked: number;
+    recovered: number;
     humanRequired: number;
   };
   outcomes: readonly { outcomeCode: string; count: number }[];
