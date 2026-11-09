@@ -2,6 +2,7 @@ import { getOperatorContext } from "@/lib/auth/membership";
 import { readRows } from "@/lib/read-retry";
 import { canAdministerSecurity } from "@/lib/security/governance";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { monitorWorkflow, type WorkflowMonitor } from "@/lib/workflow/monitor";
 
 export type WorkflowHealth = {
   pending: number;
@@ -12,6 +13,7 @@ export type WorkflowHealth = {
   realPayerOperationsEnabled: false;
   workerScheduled: false;
   workerActivated: false;
+  monitor: WorkflowMonitor;
   outcomes: readonly { outcomeCode: string; count: number }[];
   attention: readonly {
     id: string;
@@ -38,10 +40,18 @@ export async function loadWorkflowHealth(): Promise<WorkflowHealthResult> {
   const rows = await readRows(() =>
     supabase
       .from("workflow_jobs")
-      .select("id, stage, state, failure_category, attempt_count, outcome_code")
+      .select("id, stage, state, failure_category, attempt_count, outcome_code, lease_expires_at, next_attempt_at")
       .eq("organization_id", access.operator.organizationId),
   );
-  if (rows.error || !Array.isArray(rows.data)) return { status: "unavailable" };
+  const events = await readRows(() =>
+    supabase
+      .from("workflow_job_events")
+      .select("workflow_job_id, from_state, to_state")
+      .eq("organization_id", access.operator.organizationId),
+  );
+  if (rows.error || events.error || !Array.isArray(rows.data) || !Array.isArray(events.data)) {
+    return { status: "unavailable" };
+  }
   const counts = { pending: 0, running: 0, retrying: 0, blocked: 0, completed: 0 };
   const outcomeCounts = new Map<string, number>();
   const attention: WorkflowHealth["attention"][number][] = [];
@@ -82,6 +92,37 @@ export async function loadWorkflowHealth(): Promise<WorkflowHealthResult> {
       workerActivated: false,
       outcomes: [...outcomeCounts.entries()].map(([outcomeCode, count]) => ({ outcomeCode, count })),
       attention,
+      monitor: monitorWorkflow({
+        now: new Date().toISOString(),
+        jobs: rows.data.flatMap((row) => {
+          if (!row || typeof row !== "object") return [];
+          const record = row as Record<string, unknown>;
+          const id = text(record, "id");
+          const stage = text(record, "stage");
+          const state = text(record, "state");
+          if (!id || !stage || !state) return [];
+          return [
+            {
+              id,
+              stage,
+              state,
+              failureCategory: text(record, "failure_category") || null,
+              attemptCount: number(record.attempt_count),
+              leaseExpiresAt: text(record, "lease_expires_at") || null,
+              nextAttemptAt: text(record, "next_attempt_at") || null,
+              outcomeCode: text(record, "outcome_code") || null,
+            },
+          ];
+        }),
+        events: events.data.flatMap((row) => {
+          if (!row || typeof row !== "object") return [];
+          const record = row as Record<string, unknown>;
+          const jobId = text(record, "workflow_job_id");
+          const toState = text(record, "to_state");
+          if (!jobId || !toState) return [];
+          return [{ jobId, fromState: text(record, "from_state") || null, toState }];
+        }),
+      }),
     },
   };
 }
