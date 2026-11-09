@@ -757,14 +757,18 @@ function workflowQueueItem(
 ): WorkItem {
   const posture = exception.posture ?? "awaiting_evidence";
   const missing = exception.category.startsWith("missing_") || exception.category === "unverifiable";
+  const human =
+    " Human authorization is required. Administrator-entered facts are not payer-verified.";
   const explanation =
     posture === "ready_for_reevaluation"
-      ? `Ready for reevaluation at ${exception.stage}. Corrective information is recorded and resumption has not been applied.`
-      : posture === "still_blocked"
-        ? `Still blocked at ${exception.stage} for ${exception.category}. Reevaluation did not verify the required facts.`
-        : posture === "administratively_closed"
-          ? "Administratively closed but not evidence-verified. Closure is not corrected evidence."
-          : `Awaiting evidence for ${exception.category} at ${exception.stage}. This is not a payer authorization.`;
+      ? `Ready for reevaluation at ${exception.stage}. Resumption has not been applied.${human}`
+      : posture === "still_blocked" && exception.category !== "permanent" && exception.category !== "retry_exhausted"
+        ? `Blocked recovery at ${exception.stage} for ${exception.category}. Newer evidence is stale, contradictory, or invalid.${human}`
+        : posture === "still_blocked"
+          ? `Still blocked at ${exception.stage} for ${exception.category}. This is not an automated recovery.${human}`
+          : posture === "administratively_closed"
+            ? `Administratively closed but not evidence-verified. Closure is not corrected evidence.${human}`
+            : `Awaiting evidence for ${exception.category} at ${exception.stage}. This is not a payer authorization.${human}`;
   const nextAction =
     posture === "ready_for_reevaluation"
       ? "reevaluate_workflow"

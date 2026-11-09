@@ -93,7 +93,7 @@ test(
       "documentation-stale": "still_blocked",
       "documentation-resumed": "resumed",
       "monitoring-next": "0",
-      "transient-resumed": "resumed",
+      "transient-resumed": "replay",
       "transient-state": "pending",
       "transient-next": "0",
       "transient-replay": "replay",
@@ -196,6 +196,9 @@ commit;
 
 function cleanupSql(org, admin) {
   return `
+alter table public.workflow_rule_events disable trigger workflow_rule_events_append_only;
+delete from public.workflow_rule_events where organization_id = '${org}';
+alter table public.workflow_rule_events enable trigger workflow_rule_events_append_only;
 alter table public.workflow_exception_events disable trigger workflow_exception_events_append_only;
 delete from public.workflow_exception_events where organization_id = '${org}';
 alter table public.workflow_exception_events enable trigger workflow_exception_events_append_only;

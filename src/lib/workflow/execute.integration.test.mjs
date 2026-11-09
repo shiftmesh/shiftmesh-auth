@@ -278,9 +278,9 @@ begin
     v_text := 'denied';
   end;
   insert into exec_proof values ('stale-token', v_text);
-  perform * from public.worker_finish_job(v_org_a, v_next, v_token, 'completed', 'documentation_ready', null, null);
+  perform * from public.worker_finish_job(v_org_a, v_next, v_token, 'completed', 'documentation_ready', null, 'packet_preparation');
   select result_outcome into v_outcome
-  from public.worker_finish_job(v_org_a, v_next, v_token, 'completed', 'documentation_ready', null, null);
+  from public.worker_finish_job(v_org_a, v_next, v_token, 'completed', 'documentation_ready', null, 'packet_preparation');
   reset role;
   select count(*) into v_count from public.workflow_jobs where id = v_next and state = 'completed';
   insert into exec_proof values ('token-replay', v_outcome || '|' || v_count::text);
@@ -325,6 +325,9 @@ begin
   end;
   insert into exec_proof values ('audit-update', v_text);
 
+  update public.workflow_jobs
+  set state = 'completed', outcome_code = 'packet_prepared', failure_category = null
+  where organization_id = v_org_a and state = 'pending';
   set role workflow_worker;
   for v_anchor, v_stage, v_code, v_label in
     select anchor, stage, outcome_code, label
