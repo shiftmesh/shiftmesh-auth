@@ -39,6 +39,43 @@ export type ResumeCounts = {
   administrativelyClosed: number;
 };
 
+const HUMAN_REQUIRED_CATEGORIES = new Set([
+  "missing_eligibility",
+  "conflicting_eligibility",
+  "outdated_eligibility",
+  "unverifiable",
+  "missing_documentation",
+  "permanent",
+  "retry_exhausted",
+]);
+
+export function isHumanRequiredWorkflowException(row: {
+  category: string;
+  resumePosture: ResumePosture;
+  resolution: string | null;
+}) {
+  return (
+    HUMAN_REQUIRED_CATEGORIES.has(row.category) &&
+    row.resolution !== "verified_evidence" &&
+    row.resumePosture !== "resumed"
+  );
+}
+
+export function summarizeWorkflowOperations(input: {
+  exceptions: readonly {
+    category: string;
+    resumePosture: ResumePosture;
+    resolution: string | null;
+  }[];
+  events: readonly { action: string }[];
+}) {
+  return {
+    automated: input.events.filter((event) => event.action === "automated_recovery").length,
+    blocked: input.events.filter((event) => event.action === "blocked_recovery").length,
+    humanRequired: input.exceptions.filter(isHumanRequiredWorkflowException).length,
+  };
+}
+
 export function countResumePostures(
   rows: readonly {
     resumePosture: ResumePosture;

@@ -59,6 +59,18 @@ function workflowRows(
   return rows;
 }
 
+function workflowEventActions(result: { error: boolean; data: unknown }) {
+  if (result.error || !Array.isArray(result.data)) return null;
+  const actions: { action: string }[] = [];
+  for (const row of result.data) {
+    if (!row || typeof row !== "object") return null;
+    const action = text(row as Record<string, unknown>, "action");
+    if (!action) return null;
+    actions.push({ action });
+  }
+  return actions;
+}
+
 function text(record: Record<string, unknown>, key: string) {
   const value = record[key];
   return typeof value === "string" ? value : "";
@@ -78,16 +90,22 @@ export async function loadExceptionBoard(evaluatedAt: string): Promise<Exception
   if (access.operator.role === "scheduler") return { status: "restricted" };
 
   const supabase = await createServerSupabaseClient();
-  const [priorAuthorizations, reviews, subjects, workflowExceptions] = await Promise.all([
+  const [priorAuthorizations, reviews, subjects, workflowExceptions, workflowEvents] = await Promise.all([
     listOrganizationPriorAuthorizations(),
     listEligibilityExceptions(),
     listVobExceptionSubjects(),
     readRows(() =>
       supabase
         .from("workflow_exceptions")
-        .select("id, organization_id, workflow_job_id, stage, category, resume_posture")
+        .select("id, organization_id, workflow_job_id, stage, category, resume_posture, resolution")
         .eq("organization_id", access.operator.organizationId)
         .or("resolved_at.is.null,and(resolution.eq.authorized,evidence_verified_at.is.null)"),
+    ),
+    readRows(() =>
+      supabase
+        .from("workflow_rule_events")
+        .select("action")
+        .eq("organization_id", access.operator.organizationId),
     ),
   ]);
   if (
@@ -174,6 +192,7 @@ export async function loadExceptionBoard(evaluatedAt: string): Promise<Exception
       eligibilityReviews,
       eligibilityRead: reviews.status === "error" ? eligibilityRead : { attempts: 1, unavailable: false, transient: false },
       workflowExceptions: workflowRows(workflowExceptions, access.operator.organizationId),
+      workflowEvents: workflowEventActions(workflowEvents),
     }),
   };
 }

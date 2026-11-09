@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { buildExceptionBoard } from "@/lib/exceptions/consolidate";
+import { summarizeWorkflowOperations } from "@/lib/workflow/resume";
 
 const ORG = "00000000-0000-4000-8000-0000000000a1";
 const OTHER = "00000000-0000-4000-8000-0000000000b2";
@@ -108,6 +109,56 @@ describe("durable workflow exceptions on the action queue", () => {
     assert.equal(explanations.some((item) => item.includes("Successfully resumed")), false);
     assert.equal(result.staff.length, 3);
     assert.equal(result.staff.every((item) => item.recordsApproval === false), true);
+    const summary = summarizeWorkflowOperations({
+      exceptions: [
+        { category: "missing_eligibility", resumePosture: "ready_for_reevaluation", resolution: null },
+        { category: "outdated_eligibility", resumePosture: "still_blocked", resolution: null },
+        { category: "missing_documentation", resumePosture: "administratively_closed", resolution: "authorized" },
+        { category: "conflicting_eligibility", resumePosture: "resumed", resolution: "verified_evidence" },
+      ],
+      events: [{ action: "automated_recovery" }, { action: "blocked_recovery" }],
+    });
+    assert.equal(result.staff.length, summary.humanRequired);
+    assert.equal(result.workflowOperations?.humanRequired, summary.humanRequired);
+    assert.equal(summary.automated, 1);
+    assert.equal(summary.blocked, 1);
+  });
+
+  it("ranks retry exhaustion and conflicting evidence ahead of missing documentation", () => {
+    const result = board([
+      {
+        id: "missing",
+        organizationId: ORG,
+        jobId: "job-missing",
+        stage: "documentation_check",
+        category: "missing_documentation",
+        posture: "awaiting_evidence",
+      },
+      {
+        id: "exhausted",
+        organizationId: ORG,
+        jobId: "job-exhausted",
+        stage: "packet_preparation",
+        category: "retry_exhausted",
+        posture: "still_blocked",
+      },
+      {
+        id: "conflict",
+        organizationId: ORG,
+        jobId: "job-conflict",
+        stage: "eligibility_verification",
+        category: "conflicting_eligibility",
+        posture: "awaiting_evidence",
+      },
+    ]);
+    assert.deepEqual(
+      result.staff.map((item) => item.issueKey),
+      [
+        "workflow:retry_exhausted:still_blocked",
+        "workflow:conflicting_eligibility:awaiting_evidence",
+        "workflow:missing_documentation:awaiting_evidence",
+      ],
+    );
   });
 
   it("fails closed when persisted workflow exceptions cannot be read", () => {

@@ -75,6 +75,41 @@ export function ExceptionBoardView({
           }}
         />
       </section>
+      <section aria-label="Workflow operation counts" className="grid gap-4 sm:grid-cols-3">
+        <MetricCard
+          metric={{
+            id: "automated-recoveries",
+            label: "Automated recoveries",
+            value: board.workflowOperations ? String(board.workflowOperations.automated) : "Unknown",
+            supportingText: board.workflowOperations
+              ? "Transient technical recoveries for this organization"
+              : "A workflow source could not be loaded, so this count is unknown",
+            tone: "neutral",
+          }}
+        />
+        <MetricCard
+          metric={{
+            id: "blocked-recoveries",
+            label: "Blocked recoveries",
+            value: board.workflowOperations ? String(board.workflowOperations.blocked) : "Unknown",
+            supportingText: board.workflowOperations
+              ? "Recoveries stopped by stale or invalid evidence"
+              : "A workflow source could not be loaded, so this count is unknown",
+            tone: "attention",
+          }}
+        />
+        <MetricCard
+          metric={{
+            id: "human-required",
+            label: "Human required",
+            value: board.workflowOperations ? String(board.workflowOperations.humanRequired) : "Unknown",
+            supportingText: board.workflowOperations
+              ? "The same workflow exceptions shown on Workflow health"
+              : "A workflow source could not be loaded, so this count is unknown",
+            tone: board.workflowOperations && board.workflowOperations.humanRequired > 0 ? "attention" : "neutral",
+          }}
+        />
+      </section>
       {board.eligibilityUnavailable ? (
         <section
           role="alert"

@@ -4,6 +4,7 @@ import { randomBytes } from "node:crypto";
 import { test } from "node:test";
 import pg from "pg";
 import { assertDisposableLocalDatabase } from "./local-db-guard.mjs";
+import { restoreEligibilitySchema } from "./restore-eligibility-schema.mjs";
 import { runAutomatedEligibilityWithRetry } from "./orchestrate.ts";
 import { openRuntimeSession } from "./session.ts";
 
@@ -647,19 +648,14 @@ test(
       );
     } finally {
       cleanupLocalFlow();
+      restoreEligibilitySchema();
       execFileSync("docker", ["exec", DATABASE, "rm", "-f", "/tmp/phase3c2-flow.sql"]);
       const absent = adminSql(`
         select (
-          to_regprocedure('public.apply_automated_eligibility(uuid,uuid,text,text,text,timestamptz,text,public.eligibility_status,date,date,text,text,text,text)') is null
-          and to_regclass('public.eligibility_automation_attempts') is null
+          to_regclass('public.eligibility_automation_exceptions') is not null
           and not exists (
             select 1 from pg_roles
-            where rolname in (
-              'eligibility_worker',
-              'eligibility_worker_definer',
-              '${RUNTIME_A}',
-              '${RUNTIME_B}'
-            )
+            where rolname in ('${RUNTIME_A}', '${RUNTIME_B}')
           )
           and not exists (
             select 1 from public.organizations

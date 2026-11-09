@@ -1,4 +1,5 @@
 import { isCalendarDate } from "@/lib/patients/coverage";
+import { summarizeWorkflowOperations } from "@/lib/workflow/resume";
 import { proposeDocumentation } from "@/lib/prior-authorization/documentation/evaluate";
 import type { DocumentIndicator } from "@/lib/prior-authorization/documentation/types";
 import { canonicalPaCode, READ_ATTEMPT_LIMIT, type FactRead } from "@/lib/prior-authorization/model";
@@ -144,6 +145,7 @@ export type ExceptionBoard = {
   noHumanActionCount: number | null;
   sourcesIncomplete: boolean;
   eligibilityUnavailable: boolean;
+  workflowOperations: { automated: number; blocked: number; humanRequired: number } | null;
   fingerprint: string;
 };
 
@@ -214,6 +216,7 @@ export function buildExceptionBoard(input: {
   eligibilityRead: FactRead;
   simulatedResponses?: readonly unknown[];
   workflowExceptions?: readonly WorkflowQueueException[] | null;
+  workflowEvents?: readonly { action: string }[] | null;
 }): ExceptionBoard {
   const items: WorkItem[] = [];
   const loaded = new Set<string>();
@@ -221,7 +224,8 @@ export function buildExceptionBoard(input: {
     input.priorAuthorizations === null ||
     input.vobSubjects === null ||
     input.eligibilityReviews === null ||
-    input.workflowExceptions === null;
+    input.workflowExceptions === null ||
+    input.workflowEvents === null;
 
   if (input.priorAuthorizations === null) {
     items.push(
@@ -330,6 +334,19 @@ export function buildExceptionBoard(input: {
     noHumanActionCount: sourcesIncomplete ? null : noHumanAction,
     sourcesIncomplete,
     eligibilityUnavailable: input.eligibilityReviews === null,
+    workflowOperations:
+      !input.workflowExceptions || input.workflowEvents === null
+        ? null
+        : summarizeWorkflowOperations({
+            exceptions: input.workflowExceptions
+              .filter((exception) => exception.organizationId === input.boundOrganizationId)
+              .map((exception) => ({
+                category: exception.category,
+                resumePosture: exception.posture ?? "awaiting_evidence",
+                resolution: exception.posture === "administratively_closed" ? "authorized" : null,
+              })),
+            events: input.workflowEvents ?? [],
+          }),
     fingerprint: deduped
       .map((item) =>
         [item.id, item.recovery, item.urgency, item.nextAction, item.audit.explanation].join("|"),
@@ -861,21 +878,38 @@ function dedupe(items: readonly WorkItem[]) {
       byId.set(item.id, item);
       continue;
     }
+    const primary = attentionRank(item) < attentionRank(existing) ? item : existing;
+    const secondary = primary === item ? existing : item;
+    const dueOn = earlierDue(existing.dueOn, item.dueOn);
     byId.set(item.id, {
-      ...existing,
+      ...primary,
+      dueOn,
+      urgency: urgencyRank(existing.urgency) <= urgencyRank(item.urgency) ? existing.urgency : item.urgency,
       audit: {
-        ...existing.audit,
+        ...primary.audit,
         sources: [...new Set([...existing.audit.sources, ...item.audit.sources])],
         evidenceReferences: [
           ...new Set([...existing.audit.evidenceReferences, ...item.audit.evidenceReferences]),
         ],
+        explanation:
+          existing.audit.explanation === item.audit.explanation
+            ? primary.audit.explanation
+            : `${primary.audit.explanation} ${secondary.audit.explanation}`,
       },
     });
   }
   return [...byId.values()];
 }
 
+function earlierDue(left: string | null, right: string | null) {
+  if (!left) return right;
+  if (!right) return left;
+  return left < right ? left : right;
+}
+
 function byPriority(left: WorkItem, right: WorkItem) {
+  const attention = attentionRank(left) - attentionRank(right);
+  if (attention !== 0) return attention;
   const urgency = urgencyRank(left.urgency) - urgencyRank(right.urgency);
   if (urgency !== 0) return urgency;
   const leftDue = left.dueOn ?? "9999-99-99";
@@ -883,6 +917,26 @@ function byPriority(left: WorkItem, right: WorkItem) {
   if (leftDue !== rightDue) return leftDue.localeCompare(rightDue);
   if (left.subjectCode !== right.subjectCode) return left.subjectCode.localeCompare(right.subjectCode);
   return left.issueKey.localeCompare(right.issueKey);
+}
+
+function attentionRank(item: WorkItem) {
+  const key = item.issueKey;
+  if (key.includes("retry_exhausted") || key.includes(":permanent")) return 0;
+  if (item.type === "rule_conflict" || key.includes("conflicting")) return 1;
+  if (item.urgency === "overdue") return 2;
+  if (item.urgency === "due") return 3;
+  if (
+    item.type === "missing_fact" ||
+    key.includes("missing_") ||
+    key.includes("outdated") ||
+    key.includes("unverifiable")
+  ) {
+    return 4;
+  }
+  if (item.audit.explanation.startsWith("Blocked recovery") || item.audit.explanation.startsWith("Still blocked")) {
+    return 5;
+  }
+  return 6;
 }
 
 function urgencyRank(urgency: ExceptionUrgency) {
