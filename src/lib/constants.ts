@@ -13,5 +13,6 @@ export const NAV_ITEMS = [
   { href: "/action-queue", label: "Action Queue" },
   { href: "/reports", label: "Reports" },
   { href: "/security", label: "Security" },
+  { href: "/workflows", label: "Workflows" },
   { href: "/settings", label: "Settings" },
 ] as const;

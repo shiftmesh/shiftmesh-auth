@@ -1,0 +1,76 @@
+import { PatientStatusPanel } from "@/components/patients/patient-status-panel";
+import { loadWorkflowHealth } from "@/lib/workflow/read";
+import { redirect } from "next/navigation";
+
+export const dynamic = "force-dynamic";
+
+export default async function WorkflowsPage() {
+  const result = await loadWorkflowHealth();
+  if (result.status === "unauthenticated") redirect("/login");
+  if (result.status === "restricted") {
+    return (
+      <div className="mx-auto max-w-[90rem]">
+        <PatientStatusPanel title="Workflow health is limited to administrators">
+          Job claims, recovery, and cancellation stay with an administrator. This screen does not
+          start a worker or submit a payer request.
+        </PatientStatusPanel>
+      </div>
+    );
+  }
+  if (result.status !== "ok") {
+    return (
+      <div className="mx-auto max-w-[90rem]">
+        <PatientStatusPanel title="Workflow health could not be read">
+          An empty count is not shown when the job records cannot be read.
+        </PatientStatusPanel>
+      </div>
+    );
+  }
+  const health = result.health;
+  return (
+    <div className="mx-auto flex max-w-[90rem] flex-col gap-6">
+      <header>
+        <h1 className="text-3xl font-semibold tracking-tight text-slate-900">Workflow health</h1>
+        <p className="mt-2 max-w-3xl text-[15px] leading-6 text-slate-600">
+          Read-only counts for this organization. No scheduled worker is running. A prepared packet
+          is not payer approval or submission, and real payer operations stay disabled.
+        </p>
+      </header>
+      <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+        <Count label="Pending" value={health.pending} />
+        <Count label="Running" value={health.running} />
+        <Count label="Retrying" value={health.retrying} />
+        <Count label="Blocked" value={health.blocked} />
+        <Count label="Completed" value={health.completed} />
+      </dl>
+      <section className="rounded-lg border border-slate-200 bg-white p-5">
+        <h2 className="text-lg font-semibold text-slate-900">Unresolved jobs</h2>
+        <p className="mt-2 text-sm text-slate-600">
+          Worker scheduled: no. Real payer operations: disabled.
+        </p>
+        {health.attention.length === 0 ? (
+          <p className="mt-4 text-sm text-slate-700">No failed or review jobs.</p>
+        ) : (
+          <ul className="mt-4 divide-y divide-slate-100">
+            {health.attention.map((job) => (
+              <li key={job.id} className="flex flex-wrap justify-between gap-3 py-2 text-sm">
+                <span className="text-slate-800">{job.stage}</span>
+                <span className="text-slate-600">{job.state}</span>
+                <span className="font-mono text-xs text-slate-500">{job.failureCategory || "none"}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </div>
+  );
+}
+
+function Count({ label, value }: { label: string; value: number }) {
+  return (
+    <div className="rounded-lg border border-slate-200 bg-white p-4">
+      <dt className="text-xs font-medium tracking-wide text-slate-500 uppercase">{label}</dt>
+      <dd className="mt-2 text-3xl font-semibold text-slate-900">{value}</dd>
+    </div>
+  );
+}
