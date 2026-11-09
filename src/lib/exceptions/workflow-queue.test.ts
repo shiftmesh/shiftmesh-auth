@@ -57,7 +57,56 @@ describe("durable workflow exceptions on the action queue", () => {
     assert.equal(result.staff[0]?.subjectCode, "documentation_check");
     assert.equal(result.staff[0]?.href, null);
     assert.equal(result.staff[0]?.recordsApproval, false);
+    assert.equal(result.staff[0]?.audit.explanation.includes("Awaiting evidence"), true);
     assert.equal(result.staff[0]?.audit.explanation.includes("job-3"), false);
+    assert.equal(result.staff[0]?.recordsApproval, false);
+  });
+
+  it("separates ready, blocked, resumed, and administrative closure", () => {
+    const result = board([
+      {
+        id: "ex-ready",
+        organizationId: ORG,
+        jobId: "job-ready",
+        stage: "eligibility_verification",
+        category: "missing_eligibility",
+        posture: "ready_for_reevaluation",
+      },
+      {
+        id: "ex-blocked",
+        organizationId: ORG,
+        jobId: "job-blocked",
+        stage: "eligibility_verification",
+        category: "outdated_eligibility",
+        posture: "still_blocked",
+      },
+      {
+        id: "ex-closed",
+        organizationId: ORG,
+        jobId: "job-closed",
+        stage: "documentation_check",
+        category: "missing_documentation",
+        posture: "administratively_closed",
+      },
+      {
+        id: "ex-resumed",
+        organizationId: ORG,
+        jobId: "job-resumed",
+        stage: "pa_requirement",
+        category: "conflicting_eligibility",
+        posture: "resumed",
+      },
+    ]);
+    const explanations = result.staff.map((item) => item.audit.explanation);
+    assert.equal(explanations.some((item) => item.startsWith("Ready for reevaluation")), true);
+    assert.equal(explanations.some((item) => item.startsWith("Still blocked")), true);
+    assert.equal(
+      explanations.some((item) => item.startsWith("Administratively closed but not evidence-verified")),
+      true,
+    );
+    assert.equal(explanations.some((item) => item.includes("Successfully resumed")), false);
+    assert.equal(result.staff.length, 3);
+    assert.equal(result.staff.every((item) => item.recordsApproval === false), true);
   });
 
   it("fails closed when persisted workflow exceptions cannot be read", () => {

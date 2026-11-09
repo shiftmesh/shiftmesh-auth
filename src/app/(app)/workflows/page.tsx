@@ -51,9 +51,18 @@ export default async function WorkflowsPage() {
       </dl>
       <p className="text-sm text-slate-600">
         Synthetic completions: {health.monitor.syntheticCompletions}. These are not real payer
-        authorizations. Persisted open exceptions: {health.persistedOpenExceptions}. Missing
-        evidence stays open until an authorized resolution.
+        authorizations. Persisted open exceptions: {health.persistedOpenExceptions}. An
+        administrative closure is not verified evidence, and resumption does not authorize
+        treatment.
       </p>
+      <h2 className="text-lg font-semibold text-slate-900">Exception resumption</h2>
+      <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+        <Count label="Awaiting evidence" value={health.resume.awaitingEvidence} />
+        <Count label="Ready for reevaluation" value={health.resume.readyForReevaluation} />
+        <Count label="Resumed" value={health.resume.resumed} />
+        <Count label="Still blocked" value={health.resume.stillBlocked} />
+        <Count label="Administratively closed" value={health.resume.administrativelyClosed} />
+      </dl>
       <section className="rounded-lg border border-slate-200 bg-white p-5">
         <h2 className="text-lg font-semibold text-slate-900">Execution outcomes</h2>
         {health.outcomes.length === 0 ? (

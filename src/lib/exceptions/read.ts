@@ -14,6 +14,14 @@ import type { WorkflowQueueException } from "@/lib/exceptions/consolidate";
 
 const FAILED: FactRead = { attempts: 0, unavailable: true, transient: false };
 
+const POSTURES = new Set([
+  "awaiting_evidence",
+  "ready_for_reevaluation",
+  "resumed",
+  "still_blocked",
+  "administratively_closed",
+]);
+
 function workflowRows(
   result: { error: boolean; data: unknown },
   organizationId: string,
@@ -27,9 +35,26 @@ function workflowRows(
     const jobId = text(record, "workflow_job_id");
     const stage = text(record, "stage");
     const category = text(record, "category");
+    const posture = text(record, "resume_posture");
     const rowOrganizationId = text(record, "organization_id");
-    if (!id || !jobId || !stage || !category || rowOrganizationId !== organizationId) return null;
-    rows.push({ id, organizationId, jobId, stage, category });
+    if (
+      !id ||
+      !jobId ||
+      !stage ||
+      !category ||
+      !POSTURES.has(posture) ||
+      rowOrganizationId !== organizationId
+    ) {
+      return null;
+    }
+    rows.push({
+      id,
+      organizationId,
+      jobId,
+      stage,
+      category,
+      posture: posture as WorkflowQueueException["posture"],
+    });
   }
   return rows;
 }
@@ -60,9 +85,9 @@ export async function loadExceptionBoard(evaluatedAt: string): Promise<Exception
     readRows(() =>
       supabase
         .from("workflow_exceptions")
-        .select("id, organization_id, workflow_job_id, stage, category")
+        .select("id, organization_id, workflow_job_id, stage, category, resume_posture")
         .eq("organization_id", access.operator.organizationId)
-        .is("resolved_at", null),
+        .or("resolved_at.is.null,and(resolution.eq.authorized,evidence_verified_at.is.null)"),
     ),
   ]);
   if (
