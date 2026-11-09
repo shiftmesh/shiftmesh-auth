@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { assertDisposableLocalDatabase } from "./local-db-guard.mjs";
+import { restoreEligibilitySchema } from "./restore-eligibility-schema.mjs";
 
 assertDisposableLocalDatabase({
   host: "127.0.0.1",
@@ -197,6 +198,7 @@ test(
       }
     } finally {
       cleanupLocalRoles();
+      restoreEligibilitySchema();
       execFileSync("docker", [
         "exec",
         DATABASE,
@@ -209,9 +211,8 @@ test(
       rmSync(directory, { recursive: true, force: true });
       const absent = psql(`
         select (
-          to_regprocedure('public.apply_automated_eligibility(uuid,uuid,text,text,text,timestamptz,text,public.eligibility_status,date,date,text,text,text,text)') is null
-          and to_regclass('public.eligibility_automation_attempts') is null
-          and not exists (select 1 from pg_catalog.pg_roles where rolname like 'eligibility_worker%')
+          to_regclass('public.eligibility_automation_exceptions') is not null
+          and not exists (select 1 from pg_catalog.pg_roles where rolname like 'eligibility_runtime%')
         )::text;
       `);
       assert.match(absent, /true/);

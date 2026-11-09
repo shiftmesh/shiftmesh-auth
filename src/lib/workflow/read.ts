@@ -3,7 +3,13 @@ import { readRows } from "@/lib/read-retry";
 import { canAdministerSecurity } from "@/lib/security/governance";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { monitorWorkflow, type WorkflowMonitor } from "@/lib/workflow/monitor";
-import { countResumePostures, RESUME_POSTURES, type ResumeCounts, type ResumePosture } from "@/lib/workflow/resume";
+import {
+  countResumePostures,
+  RESUME_POSTURES,
+  summarizeWorkflowOperations,
+  type ResumeCounts,
+  type ResumePosture,
+} from "@/lib/workflow/resume";
 
 export type WorkflowHealth = {
   pending: number;
@@ -37,16 +43,6 @@ export type WorkflowHealthResult =
   | { status: "ok"; health: WorkflowHealth };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-const HUMAN_REQUIRED = new Set([
-  "missing_eligibility",
-  "conflicting_eligibility",
-  "outdated_eligibility",
-  "unverifiable",
-  "missing_documentation",
-  "permanent",
-  "retry_exhausted",
-]);
 
 export async function loadWorkflowHealth(): Promise<WorkflowHealthResult> {
   const access = await getOperatorContext();
@@ -149,6 +145,8 @@ export async function loadWorkflowHealth(): Promise<WorkflowHealthResult> {
       return { status: "unavailable" };
     }
   }
+  const ruleActions = ruleEventActions(ruleEvents.data);
+  if (!ruleActions) return { status: "unavailable" };
   return {
     status: "ok",
     health: {
@@ -160,16 +158,14 @@ export async function loadWorkflowHealth(): Promise<WorkflowHealthResult> {
       attention,
       persistedOpenExceptions: persisted.count ?? 0,
       resume: countResumePostures(resumeRows),
-      recovery: {
-        automated: ruleEvents.data.filter((row) => text(row as Record<string, unknown>, "action") === "automated_recovery").length,
-        blocked: ruleEvents.data.filter((row) => text(row as Record<string, unknown>, "action") === "blocked_recovery").length,
-        humanRequired: resumeRows.filter(
-          (row) =>
-            HUMAN_REQUIRED.has(row.category) &&
-            row.resolution !== "verified_evidence" &&
-            row.resumePosture !== "resumed",
-        ).length,
-      },
+      recovery: summarizeWorkflowOperations({
+        exceptions: resumeRows.map((row) => ({
+          category: row.category,
+          resumePosture: row.resumePosture,
+          resolution: row.resolution,
+        })),
+        events: ruleActions,
+      }),
       monitor: monitorWorkflow({
         now: new Date().toISOString(),
         jobs: rows.data.flatMap((row) => {
@@ -203,6 +199,17 @@ export async function loadWorkflowHealth(): Promise<WorkflowHealthResult> {
       }),
     },
   };
+}
+
+function ruleEventActions(rows: unknown[]) {
+  const actions: { action: string }[] = [];
+  for (const row of rows) {
+    if (!row || typeof row !== "object") return null;
+    const action = text(row as Record<string, unknown>, "action");
+    if (!action) return null;
+    actions.push({ action });
+  }
+  return actions;
 }
 
 function text(record: Record<string, unknown>, key: string) {
