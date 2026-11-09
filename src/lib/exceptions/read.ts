@@ -8,8 +8,36 @@ import {
 import type { FactRead } from "@/lib/prior-authorization/model";
 import { listOrganizationPriorAuthorizations } from "@/lib/prior-authorization/read";
 import { listEligibilityExceptions, listVobExceptionSubjects } from "@/lib/vob/read";
+import { readRows } from "@/lib/read-retry";
+import { createServerSupabaseClient } from "@/lib/supabase/server";
+import type { WorkflowQueueException } from "@/lib/exceptions/consolidate";
 
 const FAILED: FactRead = { attempts: 0, unavailable: true, transient: false };
+
+function workflowRows(
+  result: { error: boolean; data: unknown },
+  organizationId: string,
+): WorkflowQueueException[] | null {
+  if (result.error || !Array.isArray(result.data)) return null;
+  const rows: WorkflowQueueException[] = [];
+  for (const row of result.data) {
+    if (!row || typeof row !== "object") return null;
+    const record = row as Record<string, unknown>;
+    const id = text(record, "id");
+    const jobId = text(record, "workflow_job_id");
+    const stage = text(record, "stage");
+    const category = text(record, "category");
+    const rowOrganizationId = text(record, "organization_id");
+    if (!id || !jobId || !stage || !category || rowOrganizationId !== organizationId) return null;
+    rows.push({ id, organizationId, jobId, stage, category });
+  }
+  return rows;
+}
+
+function text(record: Record<string, unknown>, key: string) {
+  const value = record[key];
+  return typeof value === "string" ? value : "";
+}
 
 export type ExceptionBoardResult =
   | { status: "ok"; board: ExceptionBoard }
@@ -24,10 +52,18 @@ export async function loadExceptionBoard(evaluatedAt: string): Promise<Exception
   if (access.status !== "ok") return { status: "restricted" };
   if (access.operator.role === "scheduler") return { status: "restricted" };
 
-  const [priorAuthorizations, reviews, subjects] = await Promise.all([
+  const supabase = await createServerSupabaseClient();
+  const [priorAuthorizations, reviews, subjects, workflowExceptions] = await Promise.all([
     listOrganizationPriorAuthorizations(),
     listEligibilityExceptions(),
     listVobExceptionSubjects(),
+    readRows(() =>
+      supabase
+        .from("workflow_exceptions")
+        .select("id, organization_id, workflow_job_id, stage, category")
+        .eq("organization_id", access.operator.organizationId)
+        .is("resolved_at", null),
+    ),
   ]);
   if (
     priorAuthorizations.status === "unauthenticated" ||
@@ -112,6 +148,7 @@ export async function loadExceptionBoard(evaluatedAt: string): Promise<Exception
       vobRead: subjects.status === "error" ? subjectRead : { attempts: 1, unavailable: false, transient: false },
       eligibilityReviews,
       eligibilityRead: reviews.status === "error" ? eligibilityRead : { attempts: 1, unavailable: false, transient: false },
+      workflowExceptions: workflowRows(workflowExceptions, access.operator.organizationId),
     }),
   };
 }
