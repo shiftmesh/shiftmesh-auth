@@ -23,6 +23,10 @@ const ACTION_LABEL: Record<NextAction, string> = {
   record_denial_reason: "Record a structured denial reason",
   review_appeal_documents: "Review missing appeal documents",
   resolve_appeal_conflict: "Resolve conflicting appeal records",
+  await_corrective_evidence: "Await corrective evidence",
+  reevaluate_workflow: "Reevaluate the workflow",
+  review_blocked_workflow: "Review the blocked workflow",
+  review_administrative_closure: "Review the administrative closure",
 };
 
 export function ExceptionBoardView({

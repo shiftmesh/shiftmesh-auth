@@ -72,6 +72,12 @@ export type WorkflowQueueException = {
   jobId: string;
   stage: string;
   category: string;
+  posture?:
+    | "awaiting_evidence"
+    | "ready_for_reevaluation"
+    | "resumed"
+    | "still_blocked"
+    | "administratively_closed";
 };
 
 export const NEXT_ACTIONS = [
@@ -95,6 +101,10 @@ export const NEXT_ACTIONS = [
   "record_denial_reason",
   "review_appeal_documents",
   "resolve_appeal_conflict",
+  "await_corrective_evidence",
+  "reevaluate_workflow",
+  "review_blocked_workflow",
+  "review_administrative_closure",
 ] as const;
 
 export type NextAction = (typeof NEXT_ACTIONS)[number];
@@ -294,6 +304,7 @@ export function buildExceptionBoard(input: {
     for (const exception of input.workflowExceptions) {
       if (exception.organizationId !== input.boundOrganizationId) continue;
       if (!STAFF_WORKFLOW_CATEGORIES.has(exception.category)) continue;
+      if ((exception.posture ?? "awaiting_evidence") === "resumed") continue;
       items.push(workflowQueueItem(input.boundOrganizationId, input.evaluatedAt, exception));
     }
   }
@@ -744,7 +755,24 @@ function workflowQueueItem(
   evaluatedAt: string,
   exception: WorkflowQueueException,
 ): WorkItem {
+  const posture = exception.posture ?? "awaiting_evidence";
   const missing = exception.category.startsWith("missing_") || exception.category === "unverifiable";
+  const explanation =
+    posture === "ready_for_reevaluation"
+      ? `Ready for reevaluation at ${exception.stage}. Corrective information is recorded and resumption has not been applied.`
+      : posture === "still_blocked"
+        ? `Still blocked at ${exception.stage} for ${exception.category}. Reevaluation did not verify the required facts.`
+        : posture === "administratively_closed"
+          ? "Administratively closed but not evidence-verified. Closure is not corrected evidence."
+          : `Awaiting evidence for ${exception.category} at ${exception.stage}. This is not a payer authorization.`;
+  const nextAction =
+    posture === "ready_for_reevaluation"
+      ? "reevaluate_workflow"
+      : posture === "still_blocked"
+        ? "review_blocked_workflow"
+        : posture === "administratively_closed"
+          ? "review_administrative_closure"
+          : "await_corrective_evidence";
   return workItem({
     organizationId,
     evaluatedAt,
@@ -754,7 +782,7 @@ function workflowQueueItem(
     href: null,
     dueOn: null,
     draft: {
-      issueKey: `workflow:${exception.category}`,
+      issueKey: `workflow:${exception.category}:${posture}`,
       type:
         exception.category === "conflicting_eligibility"
           ? "rule_conflict"
@@ -764,14 +792,14 @@ function workflowQueueItem(
               ? "missing_fact"
               : "system_failure",
       recovery: "staff",
-      nextAction: exception.category.includes("eligibility") ? "review_eligibility" : "review_failed_read",
+      nextAction,
       attempts: 0,
       attemptLimit: 0,
       sources: ["workflow"],
       ruleId: null,
       ruleVersion: null,
       evidenceReferences: [],
-      explanation: `Workflow ${exception.stage} needs staff attention for ${exception.category}. This is not a payer authorization.`,
+      explanation,
     },
   });
 }

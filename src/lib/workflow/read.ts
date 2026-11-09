@@ -3,6 +3,7 @@ import { readRows } from "@/lib/read-retry";
 import { canAdministerSecurity } from "@/lib/security/governance";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { monitorWorkflow, type WorkflowMonitor } from "@/lib/workflow/monitor";
+import { countResumePostures, RESUME_POSTURES, type ResumeCounts, type ResumePosture } from "@/lib/workflow/resume";
 
 export type WorkflowHealth = {
   pending: number;
@@ -15,6 +16,7 @@ export type WorkflowHealth = {
   workerActivated: false;
   monitor: WorkflowMonitor;
   persistedOpenExceptions: number;
+  resume: ResumeCounts;
   outcomes: readonly { outcomeCode: string; count: number }[];
   attention: readonly {
     id: string;
@@ -51,6 +53,12 @@ export async function loadWorkflowHealth(): Promise<WorkflowHealthResult> {
       .eq("organization_id", access.operator.organizationId)
       .is("resolved_at", null),
   );
+  const postures = await readRows(() =>
+    supabase
+      .from("workflow_exceptions")
+      .select("resume_posture, resolution, evidence_verified_at")
+      .eq("organization_id", access.operator.organizationId),
+  );
   const events = await readRows(() =>
     supabase
       .from("workflow_job_events")
@@ -61,10 +69,29 @@ export async function loadWorkflowHealth(): Promise<WorkflowHealthResult> {
     rows.error ||
     events.error ||
     persisted.error ||
+    postures.error ||
     !Array.isArray(rows.data) ||
-    !Array.isArray(events.data)
+    !Array.isArray(events.data) ||
+    !Array.isArray(postures.data)
   ) {
     return { status: "unavailable" };
+  }
+  const resumeRows: {
+    resumePosture: ResumePosture;
+    resolution: string | null;
+    evidenceVerified: boolean;
+  }[] = [];
+  for (const row of postures.data) {
+    if (!row || typeof row !== "object") return { status: "unavailable" };
+    const record = row as Record<string, unknown>;
+    const posture = text(record, "resume_posture");
+    if (!(RESUME_POSTURES as readonly string[]).includes(posture)) return { status: "unavailable" };
+    const resolution = text(record, "resolution");
+    resumeRows.push({
+      resumePosture: posture as ResumePosture,
+      resolution: resolution || null,
+      evidenceVerified: typeof record.evidence_verified_at === "string" && record.evidence_verified_at.length > 0,
+    });
   }
   const counts = { pending: 0, running: 0, retrying: 0, blocked: 0, completed: 0 };
   const outcomeCounts = new Map<string, number>();
@@ -107,6 +134,7 @@ export async function loadWorkflowHealth(): Promise<WorkflowHealthResult> {
       outcomes: [...outcomeCounts.entries()].map(([outcomeCode, count]) => ({ outcomeCode, count })),
       attention,
       persistedOpenExceptions: persisted.count ?? 0,
+      resume: countResumePostures(resumeRows),
       monitor: monitorWorkflow({
         now: new Date().toISOString(),
         jobs: rows.data.flatMap((row) => {

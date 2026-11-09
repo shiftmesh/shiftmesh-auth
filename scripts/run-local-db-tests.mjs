@@ -29,6 +29,7 @@ const child = spawnSync(
     "src/lib/workflow/execute.integration.test.mjs",
     "src/lib/workflow/monitor.integration.test.mjs",
     "src/lib/workflow/exceptions.integration.test.mjs",
+    "src/lib/workflow/resumption.integration.test.mjs",
   ],
   {
     stdio: "inherit",
