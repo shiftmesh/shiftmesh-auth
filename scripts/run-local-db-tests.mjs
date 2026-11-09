@@ -25,6 +25,7 @@ const child = spawnSync(
     "src/lib/payer/idempotency.integration.test.mjs",
     "src/lib/security/governance.integration.test.mjs",
     "src/lib/workflow/orchestration.integration.test.mjs",
+    "src/lib/readiness/synthetic.integration.test.mjs",
   ],
   {
     stdio: "inherit",
