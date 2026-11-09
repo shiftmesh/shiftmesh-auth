@@ -63,6 +63,16 @@ export default async function WorkflowsPage() {
         <Count label="Still blocked" value={health.resume.stillBlocked} />
         <Count label="Administratively closed" value={health.resume.administrativelyClosed} />
       </dl>
+      <h2 className="text-lg font-semibold text-slate-900">Recovery</h2>
+      <p className="text-sm text-slate-600">
+        Administrator-entered facts are not payer-verified. Automated recovery applies only to
+        transient technical failures. It does not approve treatment.
+      </p>
+      <dl className="grid gap-3 sm:grid-cols-3">
+        <Count label="Automated recoveries" value={health.recovery.automated} />
+        <Count label="Blocked recoveries" value={health.recovery.blocked} />
+        <Count label="Human required" value={health.recovery.humanRequired} />
+      </dl>
       <section className="rounded-lg border border-slate-200 bg-white p-5">
         <h2 className="text-lg font-semibold text-slate-900">Execution outcomes</h2>
         {health.outcomes.length === 0 ? (

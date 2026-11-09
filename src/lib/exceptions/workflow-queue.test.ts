@@ -58,6 +58,7 @@ describe("durable workflow exceptions on the action queue", () => {
     assert.equal(result.staff[0]?.href, null);
     assert.equal(result.staff[0]?.recordsApproval, false);
     assert.equal(result.staff[0]?.audit.explanation.includes("Awaiting evidence"), true);
+    assert.equal(result.staff[0]?.audit.explanation.includes("not payer-verified"), true);
     assert.equal(result.staff[0]?.audit.explanation.includes("job-3"), false);
     assert.equal(result.staff[0]?.recordsApproval, false);
   });
@@ -99,7 +100,7 @@ describe("durable workflow exceptions on the action queue", () => {
     ]);
     const explanations = result.staff.map((item) => item.audit.explanation);
     assert.equal(explanations.some((item) => item.startsWith("Ready for reevaluation")), true);
-    assert.equal(explanations.some((item) => item.startsWith("Still blocked")), true);
+    assert.equal(explanations.some((item) => item.startsWith("Blocked recovery")), true);
     assert.equal(
       explanations.some((item) => item.startsWith("Administratively closed but not evidence-verified")),
       true,
