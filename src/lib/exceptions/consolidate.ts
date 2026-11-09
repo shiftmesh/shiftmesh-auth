@@ -22,6 +22,16 @@ const CLOSED = {
 
 const VOB_CODE = /^VOB-[0-9]+$/;
 
+const STAFF_WORKFLOW_CATEGORIES = new Set([
+  "missing_eligibility",
+  "conflicting_eligibility",
+  "outdated_eligibility",
+  "unverifiable",
+  "missing_documentation",
+  "permanent",
+  "retry_exhausted",
+]);
+
 export const EXCEPTION_TYPES = [
   "system_failure",
   "missing_fact",
@@ -51,9 +61,18 @@ export const EXCEPTION_ORIGINS = [
   "packet",
   "read",
   "simulated",
+  "workflow",
 ] as const;
 
 export type ExceptionOrigin = (typeof EXCEPTION_ORIGINS)[number];
+
+export type WorkflowQueueException = {
+  id: string;
+  organizationId: string;
+  jobId: string;
+  stage: string;
+  category: string;
+};
 
 export const NEXT_ACTIONS = [
   "retry_read",
@@ -184,13 +203,15 @@ export function buildExceptionBoard(input: {
   eligibilityReviews: readonly EligibilityReview[] | null;
   eligibilityRead: FactRead;
   simulatedResponses?: readonly unknown[];
+  workflowExceptions?: readonly WorkflowQueueException[] | null;
 }): ExceptionBoard {
   const items: WorkItem[] = [];
   const loaded = new Set<string>();
   const sourcesIncomplete =
     input.priorAuthorizations === null ||
     input.vobSubjects === null ||
-    input.eligibilityReviews === null;
+    input.eligibilityReviews === null ||
+    input.workflowExceptions === null;
 
   if (input.priorAuthorizations === null) {
     items.push(
@@ -264,6 +285,16 @@ export function buildExceptionBoard(input: {
           },
         }),
       );
+    }
+  }
+
+  if (input.workflowExceptions === null) {
+    items.push(queueItem(input, "queue", "Workflow exceptions", { attempts: 1, unavailable: true, transient: false }));
+  } else if (input.workflowExceptions) {
+    for (const exception of input.workflowExceptions) {
+      if (exception.organizationId !== input.boundOrganizationId) continue;
+      if (!STAFF_WORKFLOW_CATEGORIES.has(exception.category)) continue;
+      items.push(workflowQueueItem(input.boundOrganizationId, input.evaluatedAt, exception));
     }
   }
 
@@ -706,6 +737,43 @@ function origins(
   if (fromDocumentation) sources.push("documentation");
   if (fromPacket) sources.push("packet");
   return sources;
+}
+
+function workflowQueueItem(
+  organizationId: string,
+  evaluatedAt: string,
+  exception: WorkflowQueueException,
+): WorkItem {
+  const missing = exception.category.startsWith("missing_") || exception.category === "unverifiable";
+  return workItem({
+    organizationId,
+    evaluatedAt,
+    subject: "queue",
+    subjectId: exception.jobId,
+    subjectCode: exception.stage,
+    href: null,
+    dueOn: null,
+    draft: {
+      issueKey: `workflow:${exception.category}`,
+      type:
+        exception.category === "conflicting_eligibility"
+          ? "rule_conflict"
+          : exception.category === "outdated_eligibility"
+            ? "outdated_rule"
+            : missing
+              ? "missing_fact"
+              : "system_failure",
+      recovery: "staff",
+      nextAction: exception.category.includes("eligibility") ? "review_eligibility" : "review_failed_read",
+      attempts: 0,
+      attemptLimit: 0,
+      sources: ["workflow"],
+      ruleId: null,
+      ruleVersion: null,
+      evidenceReferences: [],
+      explanation: `Workflow ${exception.stage} needs staff attention for ${exception.category}. This is not a payer authorization.`,
+    },
+  });
 }
 
 function workItem(input: {

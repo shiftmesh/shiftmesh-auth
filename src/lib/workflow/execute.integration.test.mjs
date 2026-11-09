@@ -144,6 +144,10 @@ function cleanupSql(org, admin) {
 alter table public.workflow_job_events disable trigger workflow_job_events_append_only;
 delete from public.workflow_job_events where organization_id = '${org}';
 alter table public.workflow_job_events enable trigger workflow_job_events_append_only;
+alter table public.workflow_exception_events disable trigger workflow_exception_events_append_only;
+delete from public.workflow_exception_events where organization_id = '${org}';
+alter table public.workflow_exception_events enable trigger workflow_exception_events_append_only;
+delete from public.workflow_exceptions where organization_id = '${org}';
 delete from public.workflow_jobs where organization_id = '${org}';
 delete from public.workflow_worker_scopes where organization_id = '${org}';
 delete from public.notification_preferences where organization_id = '${org}';

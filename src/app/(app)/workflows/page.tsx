@@ -51,7 +51,8 @@ export default async function WorkflowsPage() {
       </dl>
       <p className="text-sm text-slate-600">
         Synthetic completions: {health.monitor.syntheticCompletions}. These are not real payer
-        authorizations. Open staff exceptions stay open when evidence is still missing.
+        authorizations. Persisted open exceptions: {health.persistedOpenExceptions}. Missing
+        evidence stays open until an authorized resolution.
       </p>
       <section className="rounded-lg border border-slate-200 bg-white p-5">
         <h2 className="text-lg font-semibold text-slate-900">Execution outcomes</h2>

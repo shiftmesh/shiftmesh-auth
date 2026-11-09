@@ -14,6 +14,7 @@ export type WorkflowHealth = {
   workerScheduled: false;
   workerActivated: false;
   monitor: WorkflowMonitor;
+  persistedOpenExceptions: number;
   outcomes: readonly { outcomeCode: string; count: number }[];
   attention: readonly {
     id: string;
@@ -43,13 +44,26 @@ export async function loadWorkflowHealth(): Promise<WorkflowHealthResult> {
       .select("id, stage, state, failure_category, attempt_count, outcome_code, lease_expires_at, next_attempt_at")
       .eq("organization_id", access.operator.organizationId),
   );
+  const persisted = await readRows(() =>
+    supabase
+      .from("workflow_exceptions")
+      .select("id", { count: "exact", head: true })
+      .eq("organization_id", access.operator.organizationId)
+      .is("resolved_at", null),
+  );
   const events = await readRows(() =>
     supabase
       .from("workflow_job_events")
       .select("workflow_job_id, from_state, to_state")
       .eq("organization_id", access.operator.organizationId),
   );
-  if (rows.error || events.error || !Array.isArray(rows.data) || !Array.isArray(events.data)) {
+  if (
+    rows.error ||
+    events.error ||
+    persisted.error ||
+    !Array.isArray(rows.data) ||
+    !Array.isArray(events.data)
+  ) {
     return { status: "unavailable" };
   }
   const counts = { pending: 0, running: 0, retrying: 0, blocked: 0, completed: 0 };
@@ -92,6 +106,7 @@ export async function loadWorkflowHealth(): Promise<WorkflowHealthResult> {
       workerActivated: false,
       outcomes: [...outcomeCounts.entries()].map(([outcomeCode, count]) => ({ outcomeCode, count })),
       attention,
+      persistedOpenExceptions: persisted.count ?? 0,
       monitor: monitorWorkflow({
         now: new Date().toISOString(),
         jobs: rows.data.flatMap((row) => {
