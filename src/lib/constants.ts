@@ -12,5 +12,6 @@ export const NAV_ITEMS = [
   { href: "/prior-authorizations", label: "Prior Authorizations" },
   { href: "/action-queue", label: "Action Queue" },
   { href: "/reports", label: "Reports" },
+  { href: "/security", label: "Security" },
   { href: "/settings", label: "Settings" },
 ] as const;
