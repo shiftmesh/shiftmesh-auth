@@ -113,7 +113,7 @@ returns table (
   trigger_disabled boolean
 )
 language plpgsql
-security invoker
+security definer
 set search_path = ''
 as $$
 declare
@@ -149,11 +149,6 @@ begin
       decided_on = excluded.decided_on,
       actor_member_id = excluded.actor_member_id,
       updated_at = pg_catalog.now();
-  insert into public.security_governance_events (
-    organization_id, event_kind, control_key, actor_member_id, detail_code
-  ) values (
-    p_organization_id, 'retention_decision', 'payer_operation_audit', v_actor, 'retention_recorded'
-  );
   result_outcome := 'recorded';
   deletion_executed := false;
   trigger_disabled := false;
@@ -168,7 +163,7 @@ returns table (
   trigger_disabled boolean
 )
 language plpgsql
-security invoker
+security definer
 set search_path = ''
 as $$
 declare
@@ -208,7 +203,7 @@ create function public.assign_security_incident_owner(
 )
 returns table (result_outcome text)
 language plpgsql
-security invoker
+security definer
 set search_path = ''
 as $$
 declare
@@ -251,11 +246,6 @@ begin
       assigned_on = excluded.assigned_on,
       actor_member_id = excluded.actor_member_id,
       updated_at = pg_catalog.now();
-  insert into public.security_governance_events (
-    organization_id, event_kind, actor_member_id, subject_member_id, detail_code
-  ) values (
-    p_organization_id, 'incident_owner_assignment', v_actor, v_owner, 'incident_owner_assigned'
-  );
   result_outcome := 'assigned';
   return next;
 end;
@@ -269,7 +259,7 @@ create function public.attest_security_control(
 )
 returns table (result_outcome text)
 language plpgsql
-security invoker
+security definer
 set search_path = ''
 as $$
 declare
@@ -316,11 +306,6 @@ begin
       review_due_on = excluded.review_due_on,
       actor_member_id = excluded.actor_member_id,
       updated_at = pg_catalog.now();
-  insert into public.security_governance_events (
-    organization_id, event_kind, control_key, actor_member_id, detail_code
-  ) values (
-    p_organization_id, 'control_attestation', p_control_key, v_actor, 'control_attested'
-  );
   result_outcome := 'attested';
   return next;
 end;
@@ -345,72 +330,85 @@ revoke all on table public.security_incident_assignments from public, anon, auth
 revoke all on table public.security_control_attestations from public, anon, authenticated, service_role;
 revoke all on table public.security_governance_events from public, anon, authenticated, service_role;
 
-grant select, insert, update on public.security_retention_policies to authenticated;
-grant select, insert, update on public.security_incident_assignments to authenticated;
-grant select, insert, update on public.security_control_attestations to authenticated;
-grant select, insert on public.security_governance_events to authenticated;
+grant select on public.security_retention_policies to authenticated;
+grant select on public.security_incident_assignments to authenticated;
+grant select on public.security_control_attestations to authenticated;
+grant select on public.security_governance_events to authenticated;
+
+create function app_private.audit_security_governance_change()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_kind text;
+  v_control text;
+  v_subject uuid;
+  v_detail text;
+begin
+  if tg_table_name = 'security_retention_policies' then
+    v_kind := 'retention_decision';
+    v_control := 'payer_operation_audit';
+    v_detail := 'retention_recorded';
+  elsif tg_table_name = 'security_incident_assignments' then
+    v_kind := 'incident_owner_assignment';
+    v_subject := new.owner_member_id;
+    v_detail := 'incident_owner_assigned';
+  elsif tg_table_name = 'security_control_attestations' then
+    v_kind := 'control_attestation';
+    v_control := new.control_key;
+    v_detail := 'control_attested';
+  else
+    raise exception 'governance audit trigger is not valid'
+      using errcode = '55000';
+  end if;
+  insert into public.security_governance_events (
+    organization_id, event_kind, control_key, actor_member_id, subject_member_id, detail_code
+  ) values (
+    new.organization_id, v_kind, v_control, new.actor_member_id, v_subject, v_detail
+  );
+  return new;
+end;
+$$;
+
+revoke all on function app_private.audit_security_governance_change() from public, anon, authenticated, service_role;
 
 create policy security_retention_select_admin
 on public.security_retention_policies
 for select to authenticated
 using (app_private.is_administrator(organization_id));
 
-create policy security_retention_insert_admin
-on public.security_retention_policies
-for insert to authenticated
-with check (app_private.is_administrator(organization_id));
-
-create policy security_retention_update_admin
-on public.security_retention_policies
-for update to authenticated
-using (app_private.is_administrator(organization_id))
-with check (app_private.is_administrator(organization_id));
-
 create policy security_incident_select_admin
 on public.security_incident_assignments
 for select to authenticated
 using (app_private.is_administrator(organization_id));
-
-create policy security_incident_insert_admin
-on public.security_incident_assignments
-for insert to authenticated
-with check (app_private.is_administrator(organization_id));
-
-create policy security_incident_update_admin
-on public.security_incident_assignments
-for update to authenticated
-using (app_private.is_administrator(organization_id))
-with check (app_private.is_administrator(organization_id));
 
 create policy security_attestation_select_admin
 on public.security_control_attestations
 for select to authenticated
 using (app_private.is_administrator(organization_id));
 
-create policy security_attestation_insert_admin
-on public.security_control_attestations
-for insert to authenticated
-with check (app_private.is_administrator(organization_id));
-
-create policy security_attestation_update_admin
-on public.security_control_attestations
-for update to authenticated
-using (app_private.is_administrator(organization_id))
-with check (app_private.is_administrator(organization_id));
-
 create policy security_events_select_admin
 on public.security_governance_events
 for select to authenticated
 using (app_private.is_administrator(organization_id));
 
-create policy security_events_insert_admin
-on public.security_governance_events
-for insert to authenticated
-with check (app_private.is_administrator(organization_id));
-
 create trigger security_governance_events_append_only
 before update or delete on public.security_governance_events
 for each row execute function app_private.reject_mutation();
+
+create trigger security_retention_audit
+after insert or update on public.security_retention_policies
+for each row execute function app_private.audit_security_governance_change();
+
+create trigger security_incident_audit
+after insert or update on public.security_incident_assignments
+for each row execute function app_private.audit_security_governance_change();
+
+create trigger security_attestation_audit
+after insert or update on public.security_control_attestations
+for each row execute function app_private.audit_security_governance_change();
 
 create trigger security_retention_reject_org_change
 before update on public.security_retention_policies

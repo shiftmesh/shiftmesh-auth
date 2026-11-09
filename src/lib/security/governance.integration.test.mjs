@@ -58,6 +58,14 @@ test(
       "retention": "recorded|false|false",
       "retention-rows": "1",
       "retention-events": "2",
+      "direct-insert": "denied",
+      "direct-update": "denied",
+      "direct-event": "denied",
+      "forged-direct": "denied",
+      "direct-unchanged": "true",
+      "rolled-back-policy": "0",
+      "rolled-back-events": "true",
+      "owner-direct-events": "1",
       "audit-unchanged": "true",
       "trigger-enabled": "true",
       "manager": "denied",
@@ -75,6 +83,7 @@ test(
       "event-delete": "denied",
       "admin-event-delete": "denied",
       maintenance: "authorized|false|false",
+      "maintenance-events": "1",
       "maintenance-trigger": "true",
       "rollback-after": "0",
     };
@@ -109,6 +118,7 @@ declare
   v_count integer;
   v_before integer;
   v_after integer;
+  v_mark integer;
   v_text text;
   v_worker boolean;
 begin
@@ -176,6 +186,66 @@ begin
   from public.security_governance_events
   where organization_id = v_org_a and event_kind = 'retention_decision';
   insert into security_proof values ('retention-events', v_count::text);
+  begin
+    insert into public.security_retention_policies (
+      organization_id, retention_days, decided_on, actor_member_id
+    ) values (v_org_a, 1111, current_date, v_admin_member);
+    v_text := 'allowed';
+  exception
+    when insufficient_privilege then
+      v_text := 'denied';
+  end;
+  insert into security_proof values ('direct-insert', v_text);
+  begin
+    update public.security_retention_policies
+    set retention_days = 1111
+    where organization_id = v_org_a;
+    v_text := 'allowed';
+  exception
+    when insufficient_privilege then
+      v_text := 'denied';
+  end;
+  insert into security_proof values ('direct-update', v_text);
+  begin
+    insert into public.security_governance_events (
+      organization_id, event_kind, actor_member_id, detail_code
+    ) values (v_org_a, 'retention_decision', v_admin_member, 'retention_recorded');
+    v_text := 'allowed';
+  exception
+    when insufficient_privilege then
+      v_text := 'denied';
+  end;
+  insert into security_proof values ('direct-event', v_text);
+  begin
+    insert into public.security_retention_policies (
+      organization_id, retention_days, decided_on, actor_member_id
+    ) values (v_org_b, 1111, current_date, v_admin_member);
+    v_text := 'allowed';
+  exception
+    when insufficient_privilege then
+      v_text := 'denied';
+  end;
+  insert into security_proof values ('forged-direct', v_text);
+  select count(*) into v_count
+  from public.security_retention_policies
+  where organization_id in (v_org_a, v_org_b) and retention_days = 3217;
+  insert into security_proof values ('direct-unchanged', (v_count = 1)::text);
+  select count(*) into v_mark
+  from public.security_governance_events
+  where organization_id = v_org_a;
+  begin
+    perform * from public.record_security_retention_policy(v_org_a, 2222, current_date);
+    raise exception 'force rollback' using errcode = 'P0001';
+  exception
+    when raise_exception then
+      null;
+  end;
+  select count(*) into v_count from public.security_retention_policies where retention_days = 2222;
+  insert into security_proof values ('rolled-back-policy', v_count::text);
+  select count(*) into v_count
+  from public.security_governance_events
+  where organization_id = v_org_a;
+  insert into security_proof values ('rolled-back-events', (v_count = v_mark)::text);
   select count(*) into v_after from public.payer_operation_audit;
   insert into security_proof values ('audit-unchanged', (v_before = v_after)::text);
   select (tgenabled = 'O')::text into v_text
@@ -213,7 +283,17 @@ begin
     into v_outcome, v_deleted, v_disabled
   from public.authorize_security_audit_maintenance(v_org_a);
   insert into security_proof values ('maintenance', v_outcome || '|' || v_deleted::text || '|' || v_disabled::text);
+  select count(*) into v_count
+  from public.security_governance_events
+  where organization_id = v_org_a and event_kind = 'maintenance_authorization';
+  insert into security_proof values ('maintenance-events', v_count::text);
   reset role;
+  select count(*) into v_mark from public.security_governance_events where organization_id = v_org_a;
+  update public.security_retention_policies
+  set retention_days = 3333
+  where organization_id = v_org_a;
+  select count(*) into v_count from public.security_governance_events where organization_id = v_org_a;
+  insert into security_proof values ('owner-direct-events', (v_count - v_mark)::text);
 
   select (tgenabled = 'O')::text into v_text
   from pg_trigger

@@ -8,8 +8,12 @@ const queue = readFileSync("src/lib/exceptions/consolidate.ts", "utf8");
 const gate = readFileSync("src/lib/payer/gate.ts", "utf8");
 
 test("governance migration records decisions without deleting audit rows", () => {
-  assert.match(migration, /security invoker/);
-  assert.equal(migration.includes("security definer"), false);
+  assert.equal(migration.includes("security invoker"), false);
+  assert.match(migration, /security definer/);
+  assert.match(migration, /set search_path = ''/);
+  assert.equal(migration.includes("grant select, insert"), false);
+  assert.equal(migration.split("insert into public.security_governance_events").length - 1, 2);
+  assert.match(migration, /audit_security_governance_change/);
   assert.equal(migration.toLowerCase().includes("disable trigger"), false);
   assert.equal(migration.toLowerCase().includes("delete from public.payer_operation_audit"), false);
   assert.match(migration, /deletion_executed := false/);

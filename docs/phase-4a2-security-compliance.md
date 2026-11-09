@@ -22,7 +22,7 @@ Service-grant inspection runs in the local database test. The screen does not cl
 
 A retention period exists only after an administrator records a day count and a decision date. There is no default period and no invented deadline.
 
-`record_security_retention_policy` updates the current policy and appends a `security_governance_events` row. It returns `deletion_executed = false` and `trigger_disabled = false`.
+Authenticated administrators do not have direct insert or update grants on the governance tables. The record functions are narrowly `SECURITY DEFINER`, check `app_private.is_administrator`, and write the current row. An after-insert-or-update trigger appends exactly one `security_governance_events` row in the same transaction. The functions do not insert a second event. A direct table write by an application role is rejected, so it cannot change governance state without that event. `record_security_retention_policy` returns `deletion_executed = false` and `trigger_disabled = false`.
 
 `authorize_security_audit_maintenance` appends a maintenance authorization for `payer_operation_audit`. It does not delete payer audit rows and does not disable `payer_operation_audit_append_only`.
 
