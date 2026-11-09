@@ -10,9 +10,9 @@ The migration `supabase/migrations/20261108200000_workflow_orchestration.sql` is
 
 Jobs move through `pending`, `running`, `completed`, `retry_wait`, `needs_review`, and `failed`.
 
-`enqueue_workflow_job` is idempotent on organization and idempotency key. A repeat returns the existing job and does not insert a second row. `claim_workflow_job` takes one pending or due retry with `FOR UPDATE SKIP LOCKED` and a 30-second lease. A second claim of that row is unavailable.
+`enqueue_workflow_job` is idempotent on organization and idempotency key. A repeat returns the existing job and does not insert a second row. `claim_workflow_job` takes one pending or due retry with `FOR UPDATE SKIP LOCKED`, a 30-second lease, and a new random lease token. A second claim of that row is unavailable.
 
-`settle_workflow_job` requires the same administrator to hold an unexpired lease. Completion records an allow-listed outcome code. The row cannot set treatment authorization, payer submission, or a stored payer decision; those columns are constrained false.
+`settle_workflow_job` requires the same administrator, an unexpired lease, and the exact token from that claim. Recovery, cancellation, completion, and retry clear the current token. A later claim issues a different token. An older token cannot settle the new lease, and repeating a superseded token does not change the job. A repeated call with the token that already settled the current result returns replay and does not apply a second outcome. Completion records an allow-listed outcome code. The row cannot set treatment authorization, payer submission, or a stored payer decision; those columns are constrained false.
 
 Missing, conflicting, outdated, or unverifiable eligibility, and missing documentation, settle to `needs_review`. Those stops are not retried. A permanent failure settles to `failed` and a later retry is rejected. A transient failure uses attempts one and two with a one-second then two-second backoff, then the third attempt becomes `retry_exhausted`.
 

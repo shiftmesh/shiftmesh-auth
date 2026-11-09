@@ -10,6 +10,8 @@ create table public.workflow_jobs (
   state text not null,
   attempt_count integer not null default 0,
   lease_owner_member_id uuid,
+  lease_token uuid,
+  accepted_lease_token uuid,
   lease_expires_at timestamptz,
   next_attempt_at timestamptz,
   outcome_code text,
@@ -207,7 +209,8 @@ create function public.claim_workflow_job(
 returns table (
   result_outcome text,
   result_state text,
-  result_attempt_count integer
+  result_attempt_count integer,
+  result_lease_token uuid
 )
 language plpgsql
 security definer
@@ -215,6 +218,7 @@ set search_path = ''
 as $$
 declare
   v_actor uuid;
+  v_token uuid;
   v_job public.workflow_jobs%rowtype;
 begin
   if p_organization_id is null or auth.uid() is null or app_private.is_administrator(p_organization_id) is distinct from true then
@@ -243,18 +247,22 @@ begin
     result_outcome := 'unavailable';
     result_state := null;
     result_attempt_count := null;
+    result_lease_token := null;
     return next;
     return;
   end if;
+  v_token := gen_random_uuid();
   update public.workflow_jobs
   set state = 'running',
       lease_owner_member_id = v_actor,
+      lease_token = v_token,
       lease_expires_at = pg_catalog.now() + interval '30 seconds',
       updated_at = pg_catalog.now()
   where id = v_job.id;
   result_outcome := 'claimed';
   result_state := 'running';
   result_attempt_count := v_job.attempt_count;
+  result_lease_token := v_token;
   return next;
 end;
 $$;
@@ -262,6 +270,7 @@ $$;
 create function public.settle_workflow_job(
   p_organization_id uuid,
   p_job_id uuid,
+  p_lease_token uuid,
   p_disposition text,
   p_outcome_code text,
   p_failure_category text
@@ -320,9 +329,17 @@ begin
     raise exception 'workflow job was not found'
       using errcode = '42501';
   end if;
-  if v_job.state = 'completed' and v_job.outcome_code = p_outcome_code then
+  if p_lease_token is not null
+     and v_job.lease_token is null
+     and v_job.accepted_lease_token = p_lease_token
+     and (
+       (v_job.state = 'completed' and v_job.outcome_code = p_outcome_code)
+       or (v_job.state = 'needs_review' and v_job.failure_category = p_failure_category)
+       or (v_job.state = 'failed' and v_job.failure_category = p_failure_category)
+       or (v_job.state = 'retry_wait' and v_job.failure_category = 'transient' and p_failure_category = 'transient')
+     ) then
     result_outcome := 'replay';
-    result_state := 'completed';
+    result_state := v_job.state;
     result_attempt_count := v_job.attempt_count;
     authorizes_treatment := false;
     submits_to_payer := false;
@@ -332,6 +349,8 @@ begin
   end if;
   if v_job.state <> 'running'
      or v_job.lease_owner_member_id is distinct from v_actor
+     or v_job.lease_token is distinct from p_lease_token
+     or p_lease_token is null
      or v_job.lease_expires_at is null
      or v_job.lease_expires_at <= pg_catalog.now() then
     raise exception 'workflow lease is not held'
@@ -347,6 +366,8 @@ begin
         outcome_code = p_outcome_code,
         failure_category = null,
         lease_owner_member_id = null,
+        lease_token = null,
+        accepted_lease_token = p_lease_token,
         lease_expires_at = null,
         next_attempt_at = null,
         updated_at = pg_catalog.now()
@@ -369,6 +390,8 @@ begin
         outcome_code = null,
         failure_category = p_failure_category,
         lease_owner_member_id = null,
+        lease_token = null,
+        accepted_lease_token = p_lease_token,
         lease_expires_at = null,
         next_attempt_at = null,
         updated_at = pg_catalog.now()
@@ -386,6 +409,8 @@ begin
         failure_category = 'permanent',
         attempt_count = greatest(v_job.attempt_count, 1),
         lease_owner_member_id = null,
+        lease_token = null,
+        accepted_lease_token = p_lease_token,
         lease_expires_at = null,
         next_attempt_at = null,
         updated_at = pg_catalog.now()
@@ -405,6 +430,8 @@ begin
           failure_category = 'retry_exhausted',
           attempt_count = 3,
           lease_owner_member_id = null,
+          lease_token = null,
+          accepted_lease_token = p_lease_token,
           lease_expires_at = null,
           next_attempt_at = null,
           updated_at = pg_catalog.now()
@@ -418,6 +445,8 @@ begin
           failure_category = 'transient',
           attempt_count = v_attempt,
           lease_owner_member_id = null,
+          lease_token = null,
+          accepted_lease_token = p_lease_token,
           lease_expires_at = null,
           next_attempt_at = pg_catalog.now() + (interval '1 second' * (2 ^ (v_attempt - 1))),
           updated_at = pg_catalog.now()
@@ -453,6 +482,7 @@ begin
         else 'pending'
       end,
       lease_owner_member_id = null,
+      lease_token = null,
       lease_expires_at = null,
       updated_at = pg_catalog.now()
   where organization_id = p_organization_id
@@ -495,6 +525,7 @@ begin
       outcome_code = 'cancelled',
       failure_category = 'permanent',
       lease_owner_member_id = null,
+      lease_token = null,
       lease_expires_at = null,
       next_attempt_at = null,
       updated_at = pg_catalog.now()
@@ -507,12 +538,12 @@ $$;
 
 revoke all on function public.enqueue_workflow_job(uuid, text, text) from public, anon, authenticated, service_role;
 revoke all on function public.claim_workflow_job(uuid, uuid) from public, anon, authenticated, service_role;
-revoke all on function public.settle_workflow_job(uuid, uuid, text, text, text) from public, anon, authenticated, service_role;
+revoke all on function public.settle_workflow_job(uuid, uuid, uuid, text, text, text) from public, anon, authenticated, service_role;
 revoke all on function public.recover_expired_workflow_leases(uuid) from public, anon, authenticated, service_role;
 revoke all on function public.cancel_workflow_job(uuid, uuid) from public, anon, authenticated, service_role;
 grant execute on function public.enqueue_workflow_job(uuid, text, text) to authenticated;
 grant execute on function public.claim_workflow_job(uuid, uuid) to authenticated;
-grant execute on function public.settle_workflow_job(uuid, uuid, text, text, text) to authenticated;
+grant execute on function public.settle_workflow_job(uuid, uuid, uuid, text, text, text) to authenticated;
 grant execute on function public.recover_expired_workflow_leases(uuid) to authenticated;
 grant execute on function public.cancel_workflow_job(uuid, uuid) to authenticated;
 

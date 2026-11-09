@@ -100,6 +100,10 @@ test(
       review: "needs_review|missing_documentation",
       "recover-count": "1",
       "recover-state": "pending|0",
+      "stale-after-recover": "denied",
+      "stale-after-reclaim": "denied",
+      "token-replay": "settled|replay|1",
+      "cross-org-settle": "denied",
       "rollback-jobs": "0",
     };
     for (const [label, detail] of Object.entries(expected)) {
@@ -122,15 +126,18 @@ test(
         select result_job_id::text from public.enqueue_workflow_job('${org}', '${key}', 'eligibility_verification');
       `))).trim();
       const [first, second] = await Promise.all([
-        psqlAsync(callSql(org, admin, `select result_outcome from public.claim_workflow_job('${org}', '${jobId}');`)),
-        psqlAsync(callSql(org, admin, `select result_outcome from public.claim_workflow_job('${org}', '${jobId}');`)),
+        psqlAsync(callSql(org, admin, `select result_outcome || '|' || coalesce(result_lease_token::text, 'none') from public.claim_workflow_job('${org}', '${jobId}');`)),
+        psqlAsync(callSql(org, admin, `select result_outcome || '|' || coalesce(result_lease_token::text, 'none') from public.claim_workflow_job('${org}', '${jobId}');`)),
       ]);
       const running = (await psqlAsync(`
-        select count(*)::text from public.workflow_jobs
+        select count(*)::text || '|' || count(distinct lease_token)::text
+        from public.workflow_jobs
         where organization_id = '${org}' and state = 'running';
       `)).trim();
-      assert.deepEqual([first.trim(), second.trim()].sort(), ["claimed", "unavailable"]);
-      assert.equal(running, "1");
+      const results = [first.trim(), second.trim()].sort();
+      assert.match(results[0], /^claimed\|[0-9a-f-]{36}$/);
+      assert.equal(results[1], "unavailable|none");
+      assert.equal(running, "1|1");
     } finally {
       await psqlAsync(cleanupSql(org, admin));
     }
@@ -213,6 +220,8 @@ declare
   v_auth boolean;
   v_submit boolean;
   v_record boolean;
+  v_token uuid;
+  v_old_token uuid;
   v_worker boolean;
 begin
   insert into auth.users (id, email, raw_user_meta_data) values
@@ -257,10 +266,10 @@ begin
     where j.idempotency_key = 'packet-0001';
   insert into wf_proof values ('enqueue-replay', v_outcome || '|' || v_state || '|' || v_count::text || '|' || v_attempt::text);
   select id into v_job from public.workflow_jobs where idempotency_key = 'packet-0001';
-  perform * from public.claim_workflow_job(v_org_a, v_job);
+  select result_lease_token into v_token from public.claim_workflow_job(v_org_a, v_job);
   select result_state, authorizes_treatment, submits_to_payer, records_payer_decision
     into v_state, v_auth, v_submit, v_record
-  from public.settle_workflow_job(v_org_a, v_job, 'completed', 'packet_prepared', null);
+  from public.settle_workflow_job(v_org_a, v_job, v_token, 'completed', 'packet_prepared', null);
   insert into wf_proof values ('packet-flags', v_auth::text || '|' || v_submit::text || '|' || v_record::text || '|' || v_state);
   begin
     perform * from public.enqueue_workflow_job(v_org_a, 'rollback01', 'reauthorization');
@@ -272,9 +281,9 @@ begin
   insert into wf_proof values ('rollback-jobs', v_count::text);
 
   select result_job_id into v_retry from public.enqueue_workflow_job(v_org_a, 'retry-00001', 'eligibility_verification');
-  perform * from public.claim_workflow_job(v_org_a, v_retry);
+  select result_lease_token into v_token from public.claim_workflow_job(v_org_a, v_retry);
   select result_state, result_attempt_count into v_state, v_attempt
-  from public.settle_workflow_job(v_org_a, v_retry, 'retry', 'eligibility_verified', 'transient');
+  from public.settle_workflow_job(v_org_a, v_retry, v_token, 'retry', 'eligibility_verified', 'transient');
   select next_attempt_at > pg_catalog.now() into v_bool from public.workflow_jobs where id = v_retry;
   insert into wf_proof values ('transient-1', v_state || '|' || v_attempt::text || '|' || case when v_bool then 'scheduled' else 'missing' end);
   reset role;
@@ -282,25 +291,25 @@ begin
   perform set_config('request.jwt.claim.sub', v_admin::text, true);
   perform set_config('request.jwt.claims', json_build_object('sub', v_admin, 'role', 'authenticated')::text, true);
   set local role authenticated;
-  perform * from public.claim_workflow_job(v_org_a, v_retry);
+  select result_lease_token into v_token from public.claim_workflow_job(v_org_a, v_retry);
   select result_state, result_attempt_count into v_state, v_attempt
-  from public.settle_workflow_job(v_org_a, v_retry, 'retry', 'eligibility_verified', 'transient');
+  from public.settle_workflow_job(v_org_a, v_retry, v_token, 'retry', 'eligibility_verified', 'transient');
   insert into wf_proof values ('transient-2', v_state || '|' || v_attempt::text);
   reset role;
   update public.workflow_jobs set next_attempt_at = pg_catalog.now() - interval '1 second' where id = v_retry;
   set local role authenticated;
-  perform * from public.claim_workflow_job(v_org_a, v_retry);
+  select result_lease_token into v_token from public.claim_workflow_job(v_org_a, v_retry);
   select result_state, result_attempt_count into v_state, v_attempt
-  from public.settle_workflow_job(v_org_a, v_retry, 'retry', 'eligibility_verified', 'transient');
+  from public.settle_workflow_job(v_org_a, v_retry, v_token, 'retry', 'eligibility_verified', 'transient');
   insert into wf_proof values ('transient-3', v_state || '|' || v_attempt::text);
 
   select result_job_id into v_permanent from public.enqueue_workflow_job(v_org_a, 'perm-000001', 'pa_requirement');
-  perform * from public.claim_workflow_job(v_org_a, v_permanent);
+  select result_lease_token into v_token from public.claim_workflow_job(v_org_a, v_permanent);
   select result_state, result_attempt_count into v_state, v_attempt
-  from public.settle_workflow_job(v_org_a, v_permanent, 'permanent', 'requirement_recorded', 'permanent');
+  from public.settle_workflow_job(v_org_a, v_permanent, v_token, 'permanent', 'requirement_recorded', 'permanent');
   insert into wf_proof values ('permanent', v_state || '|' || v_attempt::text);
   begin
-    perform * from public.settle_workflow_job(v_org_a, v_permanent, 'retry', 'requirement_recorded', 'transient');
+    perform * from public.settle_workflow_job(v_org_a, v_permanent, v_token, 'retry', 'requirement_recorded', 'transient');
     v_text := 'allowed';
   exception when insufficient_privilege then
     v_text := 'denied';
@@ -308,9 +317,9 @@ begin
   insert into wf_proof values ('permanent-again', v_text);
 
   select result_job_id into v_review from public.enqueue_workflow_job(v_org_a, 'docs-000001', 'documentation_check');
-  perform * from public.claim_workflow_job(v_org_a, v_review);
+  select result_lease_token into v_token from public.claim_workflow_job(v_org_a, v_review);
   select result_state into v_state
-  from public.settle_workflow_job(v_org_a, v_review, 'needs_review', 'documentation_ready', 'missing_documentation');
+  from public.settle_workflow_job(v_org_a, v_review, v_token, 'needs_review', 'documentation_ready', 'missing_documentation');
   select failure_category into v_text from public.workflow_jobs where id = v_review;
   insert into wf_proof values ('review', v_state || '|' || v_text);
 
@@ -323,6 +332,40 @@ begin
   insert into wf_proof values ('recover-count', v_count::text);
   select state || '|' || attempt_count::text into v_text from public.workflow_jobs where id = v_recover;
   insert into wf_proof values ('recover-state', v_text);
+  select result_lease_token into v_old_token from public.claim_workflow_job(v_org_a, v_recover);
+  reset role;
+  update public.workflow_jobs set lease_expires_at = pg_catalog.now() - interval '1 minute' where id = v_recover;
+  set local role authenticated;
+  select public.recover_expired_workflow_leases(v_org_a) into v_count;
+  begin
+    perform * from public.settle_workflow_job(v_org_a, v_recover, v_old_token, 'completed', 'monitored', null);
+    v_text := 'allowed';
+  exception when insufficient_privilege then
+    v_text := 'denied';
+  end;
+  insert into wf_proof values ('stale-after-recover', v_text);
+  select result_lease_token into v_token from public.claim_workflow_job(v_org_a, v_recover);
+  begin
+    perform * from public.settle_workflow_job(v_org_a, v_recover, v_old_token, 'completed', 'monitored', null);
+    v_text := 'allowed';
+  exception when insufficient_privilege then
+    v_text := 'denied';
+  end;
+  insert into wf_proof values ('stale-after-reclaim', v_text);
+  select result_outcome into v_outcome
+  from public.settle_workflow_job(v_org_a, v_recover, v_token, 'completed', 'monitored', null);
+  select result_outcome into v_state
+  from public.settle_workflow_job(v_org_a, v_recover, v_token, 'completed', 'monitored', null);
+  select count(*) into v_count from public.workflow_jobs
+  where id = v_recover and state = 'completed' and outcome_code = 'monitored';
+  insert into wf_proof values ('token-replay', v_outcome || '|' || v_state || '|' || v_count::text);
+  begin
+    perform * from public.settle_workflow_job(v_org_b, v_recover, v_token, 'completed', 'monitored', null);
+    v_text := 'allowed';
+  exception when insufficient_privilege then
+    v_text := 'denied';
+  end;
+  insert into wf_proof values ('cross-org-settle', v_text);
 
   begin
     insert into public.workflow_jobs (organization_id, idempotency_key, stage, state)
